@@ -7,7 +7,7 @@ description = "Download and cache tla2tools.jar for TLC model checking"
 run = "./spec/run-tlc.sh --setup-only"
 
 [tasks."tlc:bug"]
-description = "Run TLC on OverbookingBug (expected to violate NoOverbooking)"
+description = "Run TLC on OverbookingBug (expected to violate WithinAllowedLimit)"
 run = "./spec/run-tlc.sh OverbookingBug"
 
 [tasks."tlc:safe"]
