@@ -1,29 +1,35 @@
 --------------------------- MODULE OverbookingBug ---------------------------
 \* オーバーブッキング防止ポリシーの「ガードなし (TOCTOU バグあり)」モデル。
 \* 残数チェック (CheckCapacity) と予約確定 (CommitReservation) を別ステップに分けることで、
-\* 並行リクエスト時に上限超過 (NoOverbooking 違反) が起きることを TLC で検出する。
+\* 並行リクエスト時に許容上限の超過 (WithinAllowedLimit 違反) が起きることを TLC で検出する。
 
 \* Naturals: 自然数 (0, 1, 2, ...) と加減算・比較演算を使うための標準モジュール
 \* FiniteSets: 有限集合の要素数 (Cardinality) や IsFiniteSet を使うための標準モジュール
 EXTENDS Naturals, FiniteSets
 
 \* モデル検査時のパラメータ。具体的な値は OverbookingBug.cfg で与える。
+\* Capacity と OverbookingLimit は計算上は和 (MaxAllowed) として使うが、
+\* events テーブルの capacity / overbooking_limit カラムとの対応を明示するため分けている。
 CONSTANTS Capacity, OverbookingLimit, Workers
-
-\* 定数の前提条件 (定員・許容枠は自然数、ワーカー集合は有限)
-ASSUME Capacity \in Nat /\ OverbookingLimit \in Nat /\ IsFiniteSet(Workers)
 
 \* 予約を許可する上限 (定員 + 許容オーバーブッキング枠)
 MaxAllowed == Capacity + OverbookingLimit
+
+\* 定数の前提条件:
+\* ワーカー数が MaxAllowed 以下だとバグが空振りして通ってしまうため、
+\* Cardinality(Workers) > MaxAllowed を前提条件として構造で強制する。
+ASSUME
+    /\ Capacity \in Nat
+    /\ OverbookingLimit \in Nat
+    /\ IsFiniteSet(Workers)
+    /\ Cardinality(Workers) > MaxAllowed
 
 \* 以下は PlusCal による並行アルゴリズム記述。
 \* pcal.trans により直下の TLA+ 仕様へ自動変換される。
 (*--algorithm OverbookingBug
 variables
     \* DB の events.reserved_count に相当する共有状態
-    reservedCount = 0,
-    \* DB の reservations テーブルに相当する予約済みワーカー集合
-    reservations = {};
+    reservedCount = 0;
 
 \* Workers の各要素が 1 つの並行リクエスト (スレッド) として非決定的にインターリーブ実行される
 process worker \in Workers
@@ -41,22 +47,20 @@ begin
     CommitReservation:
         if observedCount < MaxAllowed then
             reservedCount := reservedCount + 1;
-            reservations := reservations \cup {self};
         end if;
 end process;
 
 end algorithm; *)
 \* ↓ ここから下は pcal.trans による自動生成ブロック (手編集せず PlusCal 側を修正する)
-\* BEGIN TRANSLATION (chksum(pcal) = "3d7bb04b" /\ chksum(tla) = "9bad8d76")
-VARIABLES pc, reservedCount, reservations, observedCount
+\* BEGIN TRANSLATION
+VARIABLES pc, reservedCount, observedCount
 
-vars == << pc, reservedCount, reservations, observedCount >>
+vars == << pc, reservedCount, observedCount >>
 
 ProcSet == (Workers)
 
 Init == (* Global variables *)
         /\ reservedCount = 0
-        /\ reservations = {}
         (* Process worker *)
         /\ observedCount = [self \in Workers |-> 0]
         /\ pc = [self \in ProcSet |-> "CheckCapacity"]
@@ -64,15 +68,13 @@ Init == (* Global variables *)
 CheckCapacity(self) == /\ pc[self] = "CheckCapacity"
                        /\ observedCount' = [observedCount EXCEPT ![self] = reservedCount]
                        /\ pc' = [pc EXCEPT ![self] = "CommitReservation"]
-                       /\ UNCHANGED << reservedCount, reservations >>
+                       /\ UNCHANGED reservedCount
 
 CommitReservation(self) == /\ pc[self] = "CommitReservation"
                            /\ IF observedCount[self] < MaxAllowed
                                  THEN /\ reservedCount' = reservedCount + 1
-                                      /\ reservations' = (reservations \cup {self})
                                  ELSE /\ TRUE
-                                      /\ UNCHANGED << reservedCount, 
-                                                      reservations >>
+                                      /\ UNCHANGED reservedCount
                            /\ pc' = [pc EXCEPT ![self] = "Done"]
                            /\ UNCHANGED observedCount
 
@@ -89,22 +91,17 @@ Spec == Init /\ [][Next]_vars
 
 Termination == <>(\A self \in ProcSet: pc[self] = "Done")
 
-\* END TRANSLATION 
+\* END TRANSLATION
 
-\* 型不変条件: 各変数が想定する値域に収まっていること。
-\* 上限超過時に TypeOK ではなく NoOverbooking で検出するため、上限は Cardinality(Workers) にしている。
+\* 型不変条件: 各変数が取り得る値域に収まっていること。
+\* 上限超過時に TypeOK ではなく WithinAllowedLimit で検出するため、上限は Cardinality(Workers) にしている。
 TypeOK ==
     /\ reservedCount \in 0..Cardinality(Workers)
-    /\ reservations \in SUBSET Workers
     /\ observedCount \in [Workers -> 0..Cardinality(Workers)]
 
-\* 不変条件 1 (定員超過防止): どの瞬間も予約数が上限を超えないこと。
+\* 安全性不変条件 (許容上限の遵守): どの瞬間も予約数が Capacity + OverbookingLimit を超えないこと。
 \* 本モデルでは TOCTOU によりこの不変条件が破られ、TLC が反例トレースを出力する。
-NoOverbooking ==
+WithinAllowedLimit ==
     reservedCount <= MaxAllowed
-
-\* 不変条件 2 (件数整合性): カウンタと実際の予約集合の件数が常に一致すること。
-ReservationCountConsistent ==
-    reservedCount = Cardinality(reservations)
 
 =============================================================================
