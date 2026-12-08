@@ -1,0 +1,55 @@
+:root {
+  /* Core warm-editorial palette (spring-mini-lease) */
+  --color-canvas: #faf9f5;
+  --color-surface-card: #efe9de;
+  --color-surface-soft: #f5f0e8;
+  --color-surface-elevated: #ffffff;
+  --color-surface-dark: #181715;
+  --color-surface-dark-soft: #24221f;
+
+  --color-primary: #cc785c;
+  --color-primary-active: #a9583e;
+  --color-ink: #141413;
+  --color-ink-inverse: #faf9f5;
+  --color-body: #3d3d3a;
+  --color-muted: #6c6a64;
+  --color-muted-inverse: #b8b2a6;
+  --color-hairline: #e6dfd8;
+  --color-hairline-strong: #d5cbc0;
+
+  --color-success: #5db872;
+  --color-success-ink: #1d5c2d;
+  --color-success-bg: #ebf7ee;
+  --color-warning: #d4a017;
+  --color-warning-ink: #6e5005;
+  --color-warning-bg: #fcf4dc;
+  --color-error: #c64545;
+  --color-error-ink: #841f1f;
+  --color-error-bg: #fbeaea;
+
+  /* Typography */
+  --font-display: 'Cormorant Garamond', 'Shippori Mincho', Georgia, serif;
+  --font-sans: 'Inter', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Spacing scale */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.25rem;
+  --space-6: 1.5rem;
+  --space-8: 2rem;
+  --space-10: 2.5rem;
+  --space-12: 3rem;
+
+  /* Radii */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-pill: 999px;
+
+  /* Layout */
+  --container-max: 1240px;
+  --shadow-card: 0 1px 2px rgba(20, 20, 19, 0.05);
+}

@@ -1,0 +1,60 @@
+export function Wordmark() {
+  return (
+    <span className="wordmark">
+      <svg
+        className="wordmark__icon"
+        viewBox="0 0 24 24"
+        fill="none"
+        aria-hidden="true"
+      >
+        <rect
+          x="2"
+          y="3"
+          width="6"
+          height="7"
+          rx="1.5"
+          stroke="currentColor"
+          strokeWidth="1.75"
+        />
+        <rect
+          x="9.5"
+          y="3"
+          width="6"
+          height="7"
+          rx="1.5"
+          stroke="currentColor"
+          strokeWidth="1.75"
+        />
+        <rect
+          x="2"
+          y="13"
+          width="6"
+          height="7"
+          rx="1.5"
+          stroke="currentColor"
+          strokeWidth="1.75"
+        />
+        <rect
+          x="9.5"
+          y="13"
+          width="6"
+          height="7"
+          rx="1.5"
+          stroke="currentColor"
+          strokeWidth="1.75"
+        />
+        <circle cx="19.5" cy="7" r="3" fill="var(--color-primary)" />
+        <rect
+          x="17"
+          y="13"
+          width="5"
+          height="7"
+          rx="1.5"
+          stroke="var(--color-primary)"
+          strokeWidth="1.75"
+        />
+      </svg>
+      <span>overbooking-lab</span>
+    </span>
+  );
+}

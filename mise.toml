@@ -34,3 +34,8 @@ run = "./gradlew :backend-guarded:bootRun"
 description = "Start frontend dev server"
 dir = "frontend"
 run = "npm run dev"
+
+[tasks."test:frontend"]
+description = "Run frontend typecheck and tests"
+dir = "frontend"
+run = "npm run typecheck && npm test"
