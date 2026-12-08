@@ -1,0 +1,13 @@
+.gradle/
+build/
+node_modules/
+dist/
+*.iml
+.idea/
+.DS_Store
+.audit/
+spec/.cache/
+spec/states/
+spec/*.old
+.jqwik-database
+todo.md

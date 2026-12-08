@@ -1,0 +1,36 @@
+[tools]
+java = "temurin-25"
+node = "24"
+
+[tasks."setup:tla"]
+description = "Download and cache tla2tools.jar for TLC model checking"
+run = "./spec/run-tlc.sh --setup-only"
+
+[tasks."tlc:bug"]
+description = "Run TLC on OverbookingBug (expected to violate NoOverbooking)"
+run = "./spec/run-tlc.sh OverbookingBug"
+
+[tasks."tlc:safe"]
+description = "Run TLC on OverbookingSafe (expected to pass exhaustively)"
+run = "./spec/run-tlc.sh OverbookingSafe"
+
+[tasks."test:naive"]
+description = "Run tests for backend-naive"
+run = "./gradlew :backend-naive:test"
+
+[tasks."test:guarded"]
+description = "Run checks for backend-guarded"
+run = "./gradlew :backend-guarded:check"
+
+[tasks."dev:naive"]
+description = "Start backend-naive with Spring Boot"
+run = "./gradlew :backend-naive:bootRun"
+
+[tasks."dev:guarded"]
+description = "Start backend-guarded with Spring Boot"
+run = "./gradlew :backend-guarded:bootRun"
+
+[tasks."dev:frontend"]
+description = "Start frontend dev server"
+dir = "frontend"
+run = "npm run dev"
