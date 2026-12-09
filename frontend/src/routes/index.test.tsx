@@ -80,8 +80,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe('OverbookingLabPage view mode switching, narrative guidance, and error handling', () => {
-  it('switches between 並列比較, ガードなし (8081), and ガードあり (8082)', async () => {
+describe('OverbookingLabPage view mode switching, quiet summary strip, and error handling', () => {
+  it('switches between 並列比較, ガードなし, and ガードあり with zero idle narrative noise', async () => {
     const user = userEvent.setup();
     const fetchMock = vi.fn<typeof fetch>().mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input.toString();
@@ -95,50 +95,48 @@ describe('OverbookingLabPage view mode switching, narrative guidance, and error 
     renderLabApp();
 
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: 'ガードなし (backend-naive)' })).toBeInTheDocument();
-      expect(screen.getByRole('heading', { name: 'ガードあり (backend-guarded)' })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'ガードなし' })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'ガードあり' })).toBeInTheDocument();
     });
-    expect(
-      screen.getByRole('button', { name: '両バックエンドへ同時10件アタック' }),
-    ).toBeInTheDocument();
-    expect(screen.getByText('OverbookingBug.tla')).toBeInTheDocument();
-    expect(screen.getByText('OverbookingSafe.tla')).toBeInTheDocument();
 
-    const naiveToggle = screen.getByRole('button', { name: 'ガードなし (8081)' });
+    // Idle state hides summary strip and shows only one pair of action buttons in the top bar
+    expect(screen.queryByRole('complementary', { name: 'インシデント診断' })).not.toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: /同時10件アタック/ })).toHaveLength(1);
+    expect(screen.getAllByRole('button', { name: /リセット/ })).toHaveLength(1);
+
+    // Overview & TLA+ specs live inside the ? popover
+    await user.click(screen.getByRole('button', { name: 'この実験の概要を表示' }));
+    expect(screen.getByText('8081: OverbookingBug.tla')).toBeVisible();
+    expect(screen.getByText('8082: OverbookingSafe.tla')).toBeVisible();
+
+    const naiveToggle = screen.getByRole('button', { name: 'ガードなし' });
     await user.click(naiveToggle);
 
     expect(naiveToggle).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByRole('heading', { name: 'ガードなし (backend-naive)' })).toBeInTheDocument();
-    expect(
-      screen.queryByRole('heading', { name: 'ガードあり (backend-guarded)' }),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole('button', { name: '両バックエンドへ同時10件アタック' }),
-    ).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'ガードなし' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'ガードあり' })).not.toBeInTheDocument();
+    // Single-pane mode renders panel-level actions
+    expect(screen.getAllByRole('button', { name: /同時10件アタック/ })).toHaveLength(1);
 
-    const guardedToggle = screen.getByRole('button', { name: 'ガードあり (8082)' });
+    const guardedToggle = screen.getByRole('button', { name: 'ガードあり' });
     await user.click(guardedToggle);
 
     expect(guardedToggle).toHaveAttribute('aria-pressed', 'true');
     await waitFor(() => {
-      expect(
-        screen.getByRole('heading', { name: 'ガードあり (backend-guarded)' }),
-      ).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'ガードあり' })).toBeInTheDocument();
     });
-    expect(
-      screen.queryByRole('heading', { name: 'ガードなし (backend-naive)' }),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'ガードなし' })).not.toBeInTheDocument();
 
     const compareToggle = screen.getByRole('button', { name: '並列比較' });
     await user.click(compareToggle);
     expect(compareToggle).toHaveAttribute('aria-pressed', 'true');
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: 'ガードなし (backend-naive)' })).toBeInTheDocument();
-      expect(screen.getByRole('heading', { name: 'ガードあり (backend-guarded)' })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'ガードなし' })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'ガードあり' })).toBeInTheDocument();
     });
   });
 
-  it('transitions narrative to diverged state and triggers guarded retry wave CTA', async () => {
+  it('reveals summary strip after burst, opens ? diagnosis popover, and runs guarded retry wave', async () => {
     const user = userEvent.setup();
     let naiveReserved = 0;
     let guardedReserved = 0;
@@ -241,22 +239,27 @@ describe('OverbookingLabPage view mode switching, narrative guidance, and error 
     renderLabApp();
 
     await waitFor(() => {
-      expect(
-        screen.getByRole('button', { name: '両バックエンドへ同時10件アタック' }),
-      ).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: '同時10件アタック' })).toBeInTheDocument();
     });
 
-    await user.click(screen.getByRole('button', { name: '両バックエンドへ同時10件アタック' }));
+    await user.click(screen.getByRole('button', { name: '同時10件アタック' }));
 
     const retryButton = await screen.findByRole('button', {
-      name: '競合リトライを再現（8082 の残り枠を埋める）',
+      name: '8082 をリトライで埋める',
     });
     expect(retryButton).toBeInTheDocument();
+    expect(screen.getByText('8081 は +4 件超過 · 8082 は 5 / 6 で上限維持')).toBeInTheDocument();
+
+    // Open ? diagnosis popover
+    await user.click(screen.getByRole('button', { name: '診断の詳細を表示' }));
+    expect(screen.getByRole('region', { name: '何が起きたか' })).toBeVisible();
+    expect(screen.getByText('OverbookingBug.tla')).toBeVisible();
+    expect(screen.getByText('OverbookingSafe.tla')).toBeVisible();
 
     await user.click(retryButton);
 
     await waitFor(() => {
-      expect(screen.getByText('2 種の 409 ガードを両方確認済み')).toBeInTheDocument();
+      expect(screen.getByText('2 種の 409 ガード確認済み')).toBeInTheDocument();
     });
   });
 
@@ -274,7 +277,7 @@ describe('OverbookingLabPage view mode switching, narrative guidance, and error 
 
     await waitFor(() => {
       expect(screen.getByText('mise run dev:naive')).toBeInTheDocument();
-      expect(screen.getByRole('heading', { name: 'ガードあり (backend-guarded)' })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'ガードあり' })).toBeInTheDocument();
     });
   });
 });

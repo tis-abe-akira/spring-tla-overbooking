@@ -22,6 +22,7 @@ import {
   type SingleReservationFeedback,
 } from './BackendPanel';
 import { ErrorBand } from './ErrorBand';
+import { HelpPopover } from './HelpPopover';
 import { IncidentNarrative } from './IncidentNarrative';
 
 function useBackendPanelController(target: BackendTarget, enabled: boolean) {
@@ -162,24 +163,29 @@ export function OverbookingLabPage() {
 
   return (
     <>
-      <section className="hero-band">
-        <div className="hero-band__copy">
-          <span className="hero-band__eyebrow">TLA+ × Spring Boot Concurrency Lab</span>
-          <h1 className="hero-band__title">オーバーブッキング防止 並列比較デモ</h1>
-          <p className="hero-band__subtitle">
-            定員 5 + 許容枠 1（上限 6）へ同時 10 件の予約を送り、TOCTOU 破綻と楽観ロック（CAS）の競合挙動を時間軸で比較します。
-          </p>
+      <section className="action-bar">
+        <div className="action-bar__title-group">
+          <h1 className="action-bar__title">オーバーブッキング比較デモ</h1>
+          <HelpPopover label="この実験の概要を表示" title="オーバーブッキング比較デモ">
+            <p>
+              定員 5 + 許容枠 1 = 上限 6 に対し同時 10 件の予約を送り、TOCTOU 破綻と楽観ロック（CAS）の挙動を比較します。
+            </p>
+            <div className="help-popover__chips">
+              <span className="spec-chip">8081: OverbookingBug.tla</span>
+              <span className="spec-chip">8082: OverbookingSafe.tla</span>
+            </div>
+          </HelpPopover>
         </div>
 
         {viewMode === 'compare' ? (
-          <div className="hero-band__actions">
+          <div className="action-bar__actions">
             <button
               type="button"
               className="button button-primary"
               disabled={isAnyBusy}
               onClick={handleCompareBurst}
             >
-              両バックエンドへ同時10件アタック
+              同時10件アタック
             </button>
             <button
               type="button"
@@ -187,7 +193,7 @@ export function OverbookingLabPage() {
               disabled={isAnyBusy}
               onClick={handleCompareReset}
             >
-              両方リセット
+              リセット
             </button>
           </div>
         ) : null}
@@ -239,6 +245,7 @@ export function OverbookingLabPage() {
               event={controller.query.data}
               burstSummary={controller.burstSummary}
               singleFeedback={controller.singleFeedback}
+              showPanelActions={viewMode !== 'compare'}
               isBurstRunning={controller.isBurstRunning}
               isResetting={controller.isResetting}
               isReservingSingle={controller.isReservingSingle}

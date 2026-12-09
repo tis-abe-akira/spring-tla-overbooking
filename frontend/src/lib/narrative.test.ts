@@ -82,14 +82,14 @@ describe('buildLabNarrative', () => {
     });
 
     expect(narrative.phase).toBe('diverged');
-    expect(narrative.headline).toContain('+4');
+    expect(narrative.headline).toBe('8081 は +4 件超過 · 8082 は 5 / 6 で上限維持');
     expect(narrative.diagnosis).toContain('10 件');
     expect(narrative.diagnosis).toContain('68ms');
     expect(narrative.diagnosis).toContain('v0 → v5');
     expect(narrative.diagnosis).toContain('OPTIMISTIC_LOCK_CONFLICT 5 件');
     expect(narrative.action).toMatchObject({
       kind: 'retry-guarded',
-      label: '競合リトライを再現（8082 の残り枠を埋める）',
+      label: '8082 をリトライで埋める',
     });
   });
 
@@ -119,7 +119,7 @@ describe('buildLabNarrative', () => {
     expect(narrative.phase).toBe('diverged');
     expect(narrative.action).toMatchObject({
       kind: 'probe-full-guarded',
-      label: '満席状態へもう 1 波送信（EVENT_CAPACITY_EXCEEDED を確認）',
+      label: '満席 409 を確認',
     });
   });
 
@@ -149,7 +149,7 @@ describe('buildLabNarrative', () => {
     expect(narrative.phase).toBe('diverged');
     expect(narrative.action).toEqual({
       kind: 'none',
-      badgeLabel: '2 種の 409 ガードを両方確認済み',
+      badgeLabel: '2 種の 409 ガード確認済み',
     });
   });
 

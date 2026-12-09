@@ -5,6 +5,7 @@ import {
   type EventDetail,
   type ReservationItem,
 } from '../lib/overbooking';
+import { HelpPopover } from './HelpPopover';
 
 export interface SeatSlotGridProps {
   readonly event: EventDetail;
@@ -49,13 +50,6 @@ export function SeatSlotGrid({ event, burstSummary }: SeatSlotGridProps) {
 
   return (
     <div className="seat-map">
-      <div className="seat-map__header">
-        <span className="seat-map__title">座席スロットマップ</span>
-        <span className="seat-map__legend numeric">
-          定員 1–{event.capacity} · 許容枠 +{event.overbookingLimit}
-        </span>
-      </div>
-
       <ol className="seat-map__grid" aria-label={`上限内スロット 1 から ${event.maxAllowed}`}>
         {allowedSlots.map((slot) => {
           const occupied = slot.reservation !== null;
@@ -89,14 +83,29 @@ export function SeatSlotGrid({ event, burstSummary }: SeatSlotGridProps) {
         }
       >
         <span className="invariant-wall__line" aria-hidden="true" />
-        <span className="invariant-wall__badge numeric">
-          上限ウォール MAX {event.maxAllowed} (WithinAllowedLimit)
+        <span className="invariant-wall__label">
+          <span className="numeric">上限 {event.maxAllowed}</span>
+          <HelpPopover label="不変条件の説明を表示" title="不変条件 (WithinAllowedLimit)">
+            <p className="help-popover__code">
+              <code>
+                reservedCount &lt;= capacity ({event.capacity}) + overbookingLimit (
+                {event.overbookingLimit})
+              </code>
+            </p>
+            <p>
+              通常定員 {event.capacity} 席に許容枠 +{event.overbookingLimit} を足した{' '}
+              {event.maxAllowed} 件が絶対に超えてはならない上限です。
+            </p>
+          </HelpPopover>
         </span>
         <span className="invariant-wall__line" aria-hidden="true" />
       </div>
 
       {overflowSlots.length > 0 ? (
-        <ol className="seat-map__overflow" aria-label={`上限超過スロット ${overflowSlots.length} 件`}>
+        <ol
+          className="seat-map__overflow"
+          aria-label={`上限超過スロット ${overflowSlots.length} 件`}
+        >
           {overflowSlots.map((slot, index) => (
             <li
               key={slot.slotNumber}
@@ -113,24 +122,11 @@ export function SeatSlotGrid({ event, burstSummary }: SeatSlotGridProps) {
           ))}
         </ol>
       ) : deflectedConflicts > 0 && burstSummary !== null ? (
-        <div className="seat-map__deflected" role="status">
-          <span className="deflected-chip deflected-chip--main numeric">
-            409 × {deflectedConflicts} 弾かれた要求
-          </span>
-          {burstSummary.lockConflicts > 0 ? (
-            <span className="deflected-chip deflected-chip--lock numeric">
-              LOCK × {burstSummary.lockConflicts}
-            </span>
-          ) : null}
-          {burstSummary.capacityConflicts > 0 ? (
-            <span className="deflected-chip deflected-chip--full numeric">
-              FULL × {burstSummary.capacityConflicts}
-            </span>
-          ) : null}
-        </div>
-      ) : (
-        <p className="seat-map__intact-note">上限ウォール維持中 · 超過スロットなし</p>
-      )}
+        <p className="seat-map__deflected-line numeric" role="status">
+          409 で {deflectedConflicts} 件をブロック（LOCK {burstSummary.lockConflicts} / FULL{' '}
+          {burstSummary.capacityConflicts}）
+        </p>
+      ) : null}
     </div>
   );
 }

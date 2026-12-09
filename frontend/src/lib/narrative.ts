@@ -86,7 +86,7 @@ function buildGuardedAction(
   if (remaining > 0) {
     return {
       kind: 'retry-guarded',
-      label: '競合リトライを再現（8082 の残り枠を埋める）',
+      label: '8082 をリトライで埋める',
       requestCount: Math.max(remaining + 3, 4),
     };
   }
@@ -96,13 +96,13 @@ function buildGuardedAction(
   if (sawCapacityConflict) {
     return {
       kind: 'none',
-      badgeLabel: '2 種の 409 ガードを両方確認済み',
+      badgeLabel: '2 種の 409 ガード確認済み',
     };
   }
 
   return {
     kind: 'probe-full-guarded',
-    label: '満席状態へもう 1 波送信（EVENT_CAPACITY_EXCEEDED を確認）',
+    label: '満席 409 を確認',
     requestCount: 3,
   };
 }
@@ -116,7 +116,7 @@ function buildIdleNarrative(viewMode: ViewMode): LabNarrative {
         eyebrow: 'TLA+ 検証仮説 · OverbookingBug',
         headline: '50ms の TOCTOU 窓が上限チェックを無力化する',
         diagnosis:
-          'OverbookingBug.tla では CheckCapacity と CommitReservation が別アクションに分離されており、同時到着した要求が同じ残枠を参照して上限 6 を突き抜けます。同時10件予約アタックで不変条件 WithinAllowedLimit の破綻を再現できます。',
+          'OverbookingBug.tla では CheckCapacity と CommitReservation が別アクションに分離されており、同時到着した要求が同じ残枠を参照して上限 6 を突き抜けます。同時10件アタックで不変条件 WithinAllowedLimit の破綻を再現できます。',
         specs: ['OverbookingBug.tla'],
         action: { kind: 'none', badgeLabel: null },
       };
@@ -127,7 +127,7 @@ function buildIdleNarrative(viewMode: ViewMode): LabNarrative {
         eyebrow: 'TLA+ 検証仮説 · OverbookingSafe',
         headline: 'ReadEvent → CheckAndCommit の CAS 更新で上限を死守する',
         diagnosis:
-          'OverbookingSafe.tla では version と reserved_count < maxAllowed を 1 つの条件付き UPDATE に閉じ込め、競合した要求を OPTIMISTIC_LOCK_CONFLICT (409) または EVENT_CAPACITY_EXCEEDED (409) で拒否します。同時10件予約アタックで 10 レーンの競合と応答差を観測できます。',
+          'OverbookingSafe.tla では version と reserved_count < maxAllowed を 1 つの条件付き UPDATE に閉じ込め、競合した要求を OPTIMISTIC_LOCK_CONFLICT (409) または EVENT_CAPACITY_EXCEEDED (409) で拒否します。',
         specs: ['OverbookingSafe.tla'],
         action: { kind: 'none', badgeLabel: null },
       };
@@ -138,7 +138,7 @@ function buildIdleNarrative(viewMode: ViewMode): LabNarrative {
         eyebrow: 'TLA+ 検証仮説 · 並列比較',
         headline: 'CheckCapacity ≠ CommitReservation と CAS 原子更新の分岐を比較する',
         diagnosis:
-          'OverbookingBug.tla（8081）は参照と更新の 50ms 窓で同時要求が上限 6 をすり抜ける一方、OverbookingSafe.tla（8082）は ReadEvent → CheckAndCommit の CAS で WithinAllowedLimit を維持します。両バックエンドへ同時10件アタックを実行すると、10 レーンの時間軸上で挙動の分岐が可視化されます。',
+          'OverbookingBug.tla（8081）は参照と更新の 50ms 窓で同時要求が上限 6 をすり抜ける一方、OverbookingSafe.tla（8082）は ReadEvent → CheckAndCommit の CAS で WithinAllowedLimit を維持します。',
         specs: ['OverbookingBug.tla', 'OverbookingSafe.tla'],
         action: { kind: 'none', badgeLabel: null },
       };
@@ -168,9 +168,9 @@ function buildSingleTargetNarrative(
         target: 'naive',
         tone: 'danger',
         eyebrow: 'インシデント診断 · 8081 ガードなし',
-        headline: `上限 ${event.maxAllowed} 件を +${overflow} 件超過（オーバーブッキング発生）`,
+        headline: `8081 は上限 ${event.maxAllowed} を +${overflow} 件超過`,
         diagnosis:
-          `直近の実行${spanText}で ${confirmedCount} 件が確定し、DB実件数 ${event.actualReservationCount} 件・Version v${event.version} のまま上限ウォール（MAX ${event.maxAllowed}）を突破しました。OverbookingBug.tla の反例と同じく、CheckCapacity と CommitReservation の 50ms 窓で同時要求が同じ空き枠を参照しています。`,
+          `直近の実行${spanText}で ${confirmedCount} 件が確定し、DB実件数 ${event.actualReservationCount} 件・v${event.version} のまま上限 ${event.maxAllowed} を突破しました。OverbookingBug.tla の反例と同じく、CheckCapacity と CommitReservation の 50ms 窓で同時要求が同じ空き枠を参照しています。`,
         specs: ['OverbookingBug.tla'],
         action: { kind: 'none', badgeLabel: null },
       };
@@ -185,9 +185,9 @@ function buildSingleTargetNarrative(
       target: 'naive',
       tone: 'neutral',
       eyebrow: '実行サマリー · 8081 ガードなし',
-      headline: `現在 ${occupied} / ${event.maxAllowed} 件（単発・逐次実行では上限内）`,
+      headline: `8081 は現在 ${occupied} / ${event.maxAllowed}（逐次実行では上限内）`,
       diagnosis:
-        `逐次リクエスト${conflictText}では上限チェックが順に働くため超過しませんが、ロックを持たないため同時到着には無防備です。同時10件予約アタックを送ると 50ms の TOCTOU 窓による上限超過を確認できます。`,
+        `逐次リクエスト${conflictText}では上限チェックが順に働くため超過しませんが、ロックを持たないため同時到着には無防備です。同時10件アタックを送ると 50ms の TOCTOU 窓による上限超過を確認できます。`,
       specs: ['OverbookingBug.tla'],
       action: { kind: 'none', badgeLabel: null },
     };
@@ -204,9 +204,9 @@ function buildSingleTargetNarrative(
       target: 'guarded',
       tone: 'safe',
       eyebrow: '不変条件検証 · 8082 ガードあり',
-      headline: `上限 ${event.maxAllowed} 件で停止（v0 → v${event.version}・超過ゼロ）`,
+      headline: `8082 は上限 ${event.maxAllowed} で停止（v0 → v${event.version}・超過ゼロ）`,
       diagnosis:
-        `CAS 更新により ${occupied} / ${event.maxAllowed} 件（v0 → v${event.version}）で確定し${spanText}、OPTIMISTIC_LOCK_CONFLICT ${lockConflicts} 件・EVENT_CAPACITY_EXCEEDED ${capacityConflicts} 件を RFC 9457 (409) で拒否しました。OverbookingSafe.tla の WithinAllowedLimit を厳格に維持しています。`,
+        `CAS 更新により ${occupied} / ${event.maxAllowed} 件（v0 → v${event.version}）で確定し${spanText}、OPTIMISTIC_LOCK_CONFLICT ${lockConflicts} 件・EVENT_CAPACITY_EXCEEDED ${capacityConflicts} 件を RFC 9457 (409) で拒否しました。OverbookingSafe.tla の WithinAllowedLimit を維持しています。`,
       specs: ['OverbookingSafe.tla'],
       action,
     };
@@ -217,9 +217,9 @@ function buildSingleTargetNarrative(
     target: 'guarded',
     tone: 'safe',
     eyebrow: '不変条件検証 · 8082 ガードあり',
-    headline: `楽観ロックが競合を弾き ${occupied} / ${event.maxAllowed} 件で安全停止（v0 → v${event.version}）`,
+    headline: `8082 は ${occupied} / ${event.maxAllowed} で上限維持（v0 → v${event.version}）`,
     diagnosis:
-      `同時要求の衝突で OPTIMISTIC_LOCK_CONFLICT が ${lockConflicts} 件、EVENT_CAPACITY_EXCEEDED が ${capacityConflicts} 件発生し${spanText}、Version は v0 → v${event.version} へ進みました。残り ${event.maxAllowed - occupied} 枠を埋めるリトライ波を送ると、満席ガード（EVENT_CAPACITY_EXCEEDED）の発動まで連続で確認できます。`,
+      `同時要求の衝突で OPTIMISTIC_LOCK_CONFLICT が ${lockConflicts} 件、EVENT_CAPACITY_EXCEEDED が ${capacityConflicts} 件発生し${spanText}、Version は v0 → v${event.version} へ進みました。残り ${event.maxAllowed - occupied} 枠を埋めるリトライ波を送ると、満席ガード（EVENT_CAPACITY_EXCEEDED）の発動まで確認できます。`,
     specs: ['OverbookingSafe.tla'],
     action,
   };
@@ -291,7 +291,7 @@ export function buildLabNarrative(input: LabNarrativeInput): LabNarrative {
         phase: 'diverged',
         tone: 'diverged',
         eyebrow: '並列比較診断 · 分岐を確認',
-        headline: `8081 は +${overflow} 件オーバーブッキング、8082 は ${guardedOccupied} / ${input.guardedEvent.maxAllowed} 件で不変条件を死守`,
+        headline: `8081 は +${overflow} 件超過 · 8082 は ${guardedOccupied} / ${input.guardedEvent.maxAllowed} で上限維持`,
         diagnosis:
           `ガードなし（8081）は ${naiveSpan}${naiveConfirmed} 件すべてを確定し上限 ${input.naiveEvent.maxAllowed} 件を ${overflow} 件超過しました。ガードあり（8082）は ${guardedClause}`,
         specs: ['OverbookingBug.tla', 'OverbookingSafe.tla'],
