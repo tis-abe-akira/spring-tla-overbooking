@@ -6,26 +6,37 @@
   --color-surface-elevated: #ffffff;
   --color-surface-dark: #181715;
   --color-surface-dark-soft: #24221f;
+  --color-surface-dark-border: #33302b;
 
   --color-primary: #cc785c;
   --color-primary-active: #a9583e;
+  --color-primary-soft: #f9ede8;
   --color-ink: #141413;
   --color-ink-inverse: #faf9f5;
   --color-body: #3d3d3a;
-  --color-muted: #6c6a64;
+  --color-muted: #66645e;
   --color-muted-inverse: #b8b2a6;
   --color-hairline: #e6dfd8;
   --color-hairline-strong: #d5cbc0;
 
-  --color-success: #5db872;
-  --color-success-ink: #1d5c2d;
-  --color-success-bg: #ebf7ee;
+  --color-success: #469d63;
+  --color-success-ink: #19522a;
+  --color-success-bg: #eaf6ee;
+  --color-accent-teal: #2d8a7e;
+  --color-accent-teal-bg: #e7f4f2;
+  --color-accent-teal-ink: #18544c;
+  --color-accent-amber: #d99b26;
+  --color-accent-amber-bg: #fcf3dc;
+  --color-accent-amber-ink: #6e4b06;
   --color-warning: #d4a017;
   --color-warning-ink: #6e5005;
   --color-warning-bg: #fcf4dc;
   --color-error: #c64545;
   --color-error-ink: #841f1f;
   --color-error-bg: #fbeaea;
+
+  --color-focus-light: #a9583e;
+  --color-focus-dark: #f2a286;
 
   /* Typography */
   --font-display: 'Cormorant Garamond', 'Shippori Mincho', Georgia, serif;
@@ -50,6 +61,7 @@
   --radius-pill: 999px;
 
   /* Layout */
-  --container-max: 1240px;
-  --shadow-card: 0 1px 2px rgba(20, 20, 19, 0.05);
+  --container-max: 1260px;
+  --shadow-card: 0 1px 2px rgb(20 20 19 / 0.05);
+  --shadow-hover: 0 4px 12px rgb(20 20 19 / 0.14);
 }

@@ -1,6 +1,5 @@
 import { useId, useState, type FormEvent } from 'react';
 import {
-  computeCapacitySegments,
   computeOverflowCount,
   deriveEventStatus,
   formatTimestamp,
@@ -10,6 +9,8 @@ import {
   type EventStatusKind,
   type ProblemDetailInfo,
 } from '../lib/overbooking';
+import { RaceTimeline } from './RaceTimeline';
+import { SeatSlotGrid } from './SeatSlotGrid';
 
 export type SingleReservationFeedback =
   | {
@@ -68,7 +69,7 @@ function ProblemDetailBox({ problem }: { readonly problem: ProblemDetailInfo }) 
   );
 }
 
-function StatusBanner({
+function StatusPill({
   status,
   event,
 }: {
@@ -79,21 +80,19 @@ function StatusBanner({
     case 'overbooked': {
       const overflowCount = computeOverflowCount(event);
       return (
-        <div className="status-banner status-banner--overbooked" role="alert">
-          <span className="status-banner__label">オーバーブッキング発生！</span>
-          <span className="status-banner__detail numeric">
-            上限 {event.maxAllowed} 件を {overflowCount} 件超過
+        <div className="status-pill status-pill--overbooked" role="alert">
+          <span className="status-pill__label">オーバーブッキング発生！</span>
+          <span className="status-pill__detail numeric">
+            上限 {event.maxAllowed} 件を +{overflowCount} 件超過
           </span>
         </div>
       );
     }
     case 'full':
       return (
-        <div className="status-banner status-banner--full" role="status">
-          <span className="status-banner__label">満席（上限遵守）</span>
-          <span className="status-banner__detail numeric">
-            上限 {event.maxAllowed} 件に到達（追加予約は拒否）
-          </span>
+        <div className="status-pill status-pill--full" role="status">
+          <span className="status-pill__label">満席 · 上限遵守</span>
+          <span className="status-pill__detail numeric">上限 {event.maxAllowed} 件到達</span>
         </div>
       );
     case 'normal': {
@@ -102,11 +101,9 @@ function StatusBanner({
         0,
       );
       return (
-        <div className="status-banner status-banner--normal" role="status">
-          <span className="status-banner__label">正常</span>
-          <span className="status-banner__detail numeric">
-            残り受付可能枠: {remaining} 件
-          </span>
+        <div className="status-pill status-pill--normal" role="status">
+          <span className="status-pill__label">正常 · 残 {remaining}</span>
+          <span className="status-pill__detail numeric">上限 {event.maxAllowed} 件内</span>
         </div>
       );
     }
@@ -167,14 +164,14 @@ export function BackendPanel({
   const tableCaptionId = useId();
 
   const status = deriveEventStatus(event);
-  const segments = computeCapacitySegments(event);
   const isBusy = isBurstRunning || isResetting || isReservingSingle;
-  const panelClass =
-    status === 'overbooked'
-      ? 'backend-panel backend-panel--overbooked'
-      : 'backend-panel';
-  const mechanismBadgeClass =
-    meta.target === 'naive' ? 'badge badge--naive' : 'badge badge--guarded';
+  const panelClass = [
+    'backend-panel',
+    `backend-panel--${meta.target}`,
+    status === 'overbooked' ? 'backend-panel--overbooked' : null,
+  ]
+    .filter(Boolean)
+    .join(' ');
 
   async function handleSingleSubmit(submitEvent: FormEvent<HTMLFormElement>) {
     submitEvent.preventDefault();
@@ -187,214 +184,182 @@ export function BackendPanel({
   }
 
   return (
-    <article className={panelClass} aria-labelledby={headingId}>
+    <article
+      className={panelClass}
+      aria-labelledby={headingId}
+    >
       <header className="backend-panel__header">
         <div className="backend-panel__title-group">
           <h2 id={headingId} className="backend-panel__title">
             {meta.label}
           </h2>
-          <p className="backend-panel__event-name">{event.name}</p>
+          <p className="backend-panel__subtitle">
+            <span className="backend-panel__mechanism">{meta.mechanism}</span>
+            <span aria-hidden="true">·</span>
+            <span>{event.name}</span>
+          </p>
         </div>
-        <div className="backend-panel__badges">
-          <span className="badge badge--port">:{meta.port}</span>
-          <span className={mechanismBadgeClass}>{meta.mechanism}</span>
-        </div>
+        <span className={`port-badge port-badge--${meta.target} numeric`}>
+          <span
+            className={`port-badge__dot port-badge__dot--${meta.target}`}
+            aria-hidden="true"
+          />
+          :{meta.port}
+        </span>
       </header>
 
-      <p className="mechanism-note">{meta.guardSummary}</p>
-
-      <StatusBanner status={status} event={event} />
-
-      <div className="kpi-grid">
-        <div className={status === 'overbooked' ? 'kpi-card kpi-card--alert' : 'kpi-card'}>
-          <span className="kpi-card__label">予約数 / 上限</span>
-          <span className="kpi-card__value numeric">
-            {event.reservedCount} / {event.maxAllowed}
+      <div className="stat-hero">
+        <div className="stat-hero__ratio">
+          <span
+            className={
+              status === 'overbooked'
+                ? 'stat-hero__count stat-hero__count--overbooked numeric'
+                : 'stat-hero__count numeric'
+            }
+          >
+            {event.reservedCount}
           </span>
-          <span className="kpi-card__hint">
-            {status === 'overbooked' ? `超過 +${segments.overflowCount}` : '上限内'}
-          </span>
+          <span className="stat-hero__divider" aria-hidden="true">/</span>
+          <span className="stat-hero__max numeric">{event.maxAllowed}</span>
         </div>
 
-        <div className="kpi-card">
-          <span className="kpi-card__label">定員 + 許容枠</span>
-          <span className="kpi-card__value numeric">
-            {event.capacity} + {event.overbookingLimit}
-          </span>
-          <span className="kpi-card__hint numeric">最大 {event.maxAllowed} 件</span>
-        </div>
-
-        <div className={event.countConsistent ? 'kpi-card' : 'kpi-card kpi-card--alert'}>
-          <span className="kpi-card__label">DB実件数</span>
-          <span className="kpi-card__value numeric">{event.actualReservationCount}</span>
-          <span className="kpi-card__hint">
-            {event.countConsistent ? '整合' : '不整合'}
-          </span>
-        </div>
-
-        <div className="kpi-card">
-          <span className="kpi-card__label">Version</span>
-          <span className="kpi-card__value numeric">v{event.version}</span>
-          <span className="kpi-card__hint">楽観ロック世代</span>
+        <div className="stat-hero__right">
+          <StatusPill status={status} event={event} />
+          <div className="telemetry-chips numeric">
+            <span className="telemetry-chip">
+              定員 {event.capacity} + {event.overbookingLimit}
+            </span>
+            <span
+              className={
+                event.countConsistent
+                  ? 'telemetry-chip'
+                  : 'telemetry-chip telemetry-chip--alert'
+              }
+            >
+              DB実件数 {event.actualReservationCount}
+            </span>
+            <span className="telemetry-chip">Version v{event.version}</span>
+            <span
+              className={
+                event.countConsistent
+                  ? 'telemetry-chip telemetry-chip--ok'
+                  : 'telemetry-chip telemetry-chip--alert'
+              }
+            >
+              {event.countConsistent ? '整合' : '不整合'}
+            </span>
+          </div>
         </div>
       </div>
 
-      <div className="capacity-meter">
-        <div className="capacity-meter__header">
-          <span>定員占有バー</span>
-          <span className="numeric">
-            {event.reservedCount} / {event.maxAllowed}
-            {segments.overflowCount > 0 ? `（+${segments.overflowCount} 超過）` : ''}
-          </span>
-        </div>
-        <div
-          className="capacity-meter__track"
-          role="img"
-          aria-label={`定員 ${event.capacity}、許容枠 ${event.overbookingLimit}、上限 ${event.maxAllowed} に対し予約数 ${event.reservedCount}`}
+      <div className="action-row">
+        <button
+          type="button"
+          className="button button-primary"
+          disabled={isBusy}
+          onClick={onBurstAttack}
         >
-          <div
-            className="capacity-meter__segment capacity-meter__segment--base"
-            style={{ inlineSize: `${segments.basePct}%` }}
-          />
-          <div
-            className="capacity-meter__segment capacity-meter__segment--buffer"
-            style={{ inlineSize: `${segments.bufferPct}%` }}
-          />
-          <div
-            className="capacity-meter__segment capacity-meter__segment--overflow"
-            style={{ inlineSize: `${segments.overflowPct}%` }}
-          />
-        </div>
-        <div className="capacity-meter__legend">
-          <span className="legend-item">
-            <span className="legend-swatch legend-swatch--base" aria-hidden="true" />
-            <span>通常定員 (0–{event.capacity})</span>
-          </span>
-          <span className="legend-item">
-            <span className="legend-swatch legend-swatch--buffer" aria-hidden="true" />
-            <span>許容枠 (+{event.overbookingLimit})</span>
-          </span>
-          <span className="legend-item">
-            <span className="legend-swatch legend-swatch--overflow" aria-hidden="true" />
-            <span>上限超過</span>
-          </span>
-        </div>
+          {isBurstRunning ? '同時10件送信中…' : '同時10件予約アタック'}
+          <span className="visually-hidden">（{meta.shortLabel}）</span>
+        </button>
+        <button
+          type="button"
+          className="button button-secondary"
+          disabled={isBusy}
+          onClick={onReset}
+        >
+          {isResetting ? 'リセット中…' : 'データリセット'}
+          <span className="visually-hidden">（{meta.shortLabel}）</span>
+        </button>
       </div>
 
-      <div className="panel-controls">
-        <div className="action-row">
-          <button
-            type="button"
-            className="button button-primary"
-            disabled={isBusy}
-            onClick={onBurstAttack}
-          >
-            {isBurstRunning ? '同時10件送信中…' : '同時10件予約アタック'}
-            <span className="visually-hidden">（{meta.shortLabel}）</span>
-          </button>
-          <button
-            type="button"
-            className="button button-secondary"
-            disabled={isBusy}
-            onClick={onReset}
-          >
-            {isResetting ? 'リセット中…' : 'データリセット'}
-            <span className="visually-hidden">（{meta.shortLabel}）</span>
-          </button>
-        </div>
+      <SeatSlotGrid event={event} burstSummary={burstSummary} />
 
-        <form className="single-form" onSubmit={handleSingleSubmit}>
-          <div className="field-group">
-            <label htmlFor={guestInputId} className="field-label">
-              ゲスト名
+      <RaceTimeline target={meta.target} event={event} burstSummary={burstSummary} />
+
+      <details className="panel-drawer" open={singleFeedback !== null ? true : undefined}>
+        <summary className="panel-drawer__summary">
+          <span className="panel-drawer__label">
+            手動 1 件予約・全予約ログ（{event.reservations.length} 件）
+          </span>
+          <span className="panel-drawer__chevron" aria-hidden="true">
+            ▾
+          </span>
+        </summary>
+
+        <div className="panel-drawer__body">
+          <form className="single-form" onSubmit={handleSingleSubmit}>
+            <div className="field-group">
+              <label htmlFor={guestInputId} className="field-label">
+                ゲスト名
+                <span className="visually-hidden">（{meta.shortLabel}）</span>
+              </label>
+              <input
+                id={guestInputId}
+                className="text-input"
+                type="text"
+                name="guestName"
+                value={guestName}
+                onChange={(changeEvent) => setGuestName(changeEvent.target.value)}
+                placeholder="例: Alice"
+                autoComplete="name"
+                required
+                disabled={isBusy}
+              />
+            </div>
+            <button
+              type="submit"
+              className="button button-dark"
+              disabled={isBusy || guestName.trim().length === 0}
+            >
+              {isReservingSingle ? '送信中…' : '1件予約'}
               <span className="visually-hidden">（{meta.shortLabel}）</span>
-            </label>
-            <input
-              id={guestInputId}
-              className="text-input"
-              type="text"
-              name="guestName"
-              value={guestName}
-              onChange={(changeEvent) => setGuestName(changeEvent.target.value)}
-              placeholder="例: Alice"
-              autoComplete="name"
-              required
-              disabled={isBusy}
-            />
-          </div>
-          <button
-            type="submit"
-            className="button button-dark"
-            disabled={isBusy || guestName.trim().length === 0}
+            </button>
+          </form>
+
+          {singleFeedback !== null ? <SingleFeedbackBanner feedback={singleFeedback} /> : null}
+
+          <div
+            tabIndex={0}
+            role="region"
+            aria-labelledby={tableCaptionId}
+            className="table-wrapper"
           >
-            {isReservingSingle ? '送信中…' : '1件予約'}
-            <span className="visually-hidden">（{meta.shortLabel}）</span>
-          </button>
-        </form>
-
-        {singleFeedback !== null ? <SingleFeedbackBanner feedback={singleFeedback} /> : null}
-      </div>
-
-      <div aria-live="polite">
-        {burstSummary !== null ? (
-          <div className="burst-report">
-            <div className="burst-report__heading">
-              <h3 className="burst-report__title">直近の同時アタック結果</h3>
-              <span className="numeric">{formatTimestamp(burstSummary.startedAt)}</span>
-            </div>
-            <div className="burst-report__stats numeric">
-              <span className="burst-stat">確定 {burstSummary.confirmed} 件</span>
-              <span className="burst-stat">409 競合拒否 {burstSummary.conflicts} 件</span>
-              <span className="burst-stat">エラー {burstSummary.errors} 件</span>
-            </div>
-            {burstSummary.sampleProblem !== null ? (
-              <ProblemDetailBox problem={burstSummary.sampleProblem} />
-            ) : null}
-          </div>
-        ) : null}
-      </div>
-
-      <div className="table-section">
-        <div
-          tabIndex={0}
-          role="region"
-          aria-labelledby={tableCaptionId}
-          className="table-wrapper"
-        >
-          <table className="reservation-table">
-            <caption id={tableCaptionId}>
-              予約一覧（{meta.shortLabel}・{event.reservations.length} 件）
-            </caption>
-            <thead>
-              <tr>
-                <th scope="col">ID</th>
-                <th scope="col">ゲスト名</th>
-                <th scope="col">予約時刻</th>
-              </tr>
-            </thead>
-            <tbody>
-              {event.reservations.length === 0 ? (
+            <table className="reservation-table">
+              <caption id={tableCaptionId}>
+                予約一覧（{meta.shortLabel}・{event.reservations.length} 件）
+              </caption>
+              <thead>
                 <tr>
-                  <td colSpan={3} className="empty-state">
-                    まだ予約はありません。「同時10件予約アタック」または「1件予約」を試してください。
-                  </td>
+                  <th scope="col">ID</th>
+                  <th scope="col">ゲスト名</th>
+                  <th scope="col">予約時刻</th>
                 </tr>
-              ) : (
-                event.reservations.map((reservation, index) => (
-                  <tr
-                    key={reservation.id}
-                    className={index + 1 > event.maxAllowed ? 'is-overflow' : undefined}
-                  >
-                    <td className="numeric">#{reservation.id}</td>
-                    <td>{reservation.guestName}</td>
-                    <td className="numeric">{formatTimestamp(reservation.createdAt)}</td>
+              </thead>
+              <tbody>
+                {event.reservations.length === 0 ? (
+                  <tr>
+                    <td colSpan={3} className="empty-state">
+                      まだ予約はありません。「同時10件予約アタック」または「1件予約」を試してください。
+                    </td>
                   </tr>
-                ))
-              )}
-            </tbody>
-          </table>
+                ) : (
+                  event.reservations.map((reservation, index) => (
+                    <tr
+                      key={reservation.id}
+                      className={index + 1 > event.maxAllowed ? 'is-overflow' : undefined}
+                    >
+                      <td className="numeric">#{reservation.id}</td>
+                      <td>{reservation.guestName}</td>
+                      <td className="numeric">{formatTimestamp(reservation.createdAt)}</td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
-      </div>
+      </details>
     </article>
   );
 }

@@ -1,6 +1,7 @@
 import {
   BACKENDS,
   DEFAULT_EVENT_ID,
+  roundMs,
   summarizeBurst,
   type BackendTarget,
   type BurstAttemptResult,
@@ -238,19 +239,40 @@ export async function resetEvent(
   return parseEventDetail(payload);
 }
 
+export interface ConcurrentBurstOptions {
+  readonly guestPrefix?: string;
+}
+
 export async function runConcurrentBurst(
   target: BackendTarget,
   eventId: number = DEFAULT_EVENT_ID,
   count: number = 10,
+  options: ConcurrentBurstOptions = {},
 ): Promise<BurstSummary> {
+  const prefix = options.guestPrefix ?? 'Guest';
   const startedAt = new Date().toISOString();
+  const burstOrigin = performance.now();
   const guestNames = Array.from(
     { length: count },
-    (_, index) => `Guest-${String(index + 1).padStart(2, '0')}`,
+    (_, index) => `${prefix}-${String(index + 1).padStart(2, '0')}`,
   );
 
   const attempts = await Promise.all(
     guestNames.map(async (guestName, index): Promise<BurstAttemptResult> => {
+      const requestIndex = index + 1;
+      const startedAtMs = roundMs(performance.now() - burstOrigin);
+
+      const finishTiming = () => {
+        const rawEnd = roundMs(performance.now() - burstOrigin);
+        const finishedAtMs = Math.max(startedAtMs, rawEnd);
+        return {
+          requestIndex,
+          startedAtMs,
+          finishedAtMs,
+          durationMs: roundMs(finishedAtMs - startedAtMs),
+        };
+      };
+
       try {
         const response = await fetch(buildBurstUrl(target, eventId, index), {
           method: 'POST',
@@ -261,10 +283,12 @@ export async function runConcurrentBurst(
           body: JSON.stringify({ guestName }),
         });
         const payload = await readJsonSafe(response);
+        const timing = finishTiming();
 
         if (response.ok) {
           return {
             kind: 'confirmed',
+            ...timing,
             guestName,
             status: response.status,
             reservation: parseReservationConfirmation(payload),
@@ -279,6 +303,7 @@ export async function runConcurrentBurst(
         if (response.status === 409) {
           return {
             kind: 'conflict',
+            ...timing,
             guestName,
             status: response.status,
             problem,
@@ -287,14 +312,17 @@ export async function runConcurrentBurst(
 
         return {
           kind: 'error',
+          ...timing,
           guestName,
           status: response.status,
           message: problem.detail,
         };
       } catch (error) {
+        const timing = finishTiming();
         const message = error instanceof Error ? error.message : 'Network error';
         return {
           kind: 'error',
+          ...timing,
           guestName,
           status: null,
           message,
@@ -304,4 +332,12 @@ export async function runConcurrentBurst(
   );
 
   return summarizeBurst(startedAt, attempts);
+}
+
+export function runRetryWave(
+  target: BackendTarget,
+  eventId: number = DEFAULT_EVENT_ID,
+  count: number = 4,
+): Promise<BurstSummary> {
+  return runConcurrentBurst(target, eventId, count, { guestPrefix: 'Retry' });
 }

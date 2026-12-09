@@ -5,8 +5,10 @@ import {
   createReservation,
   resetEvent,
   runConcurrentBurst,
+  runRetryWave,
 } from '../api/client';
 import { eventDetailQueryKey, eventDetailQueryOptions } from '../api/queries';
+import { buildLabNarrative } from '../lib/narrative';
 import {
   BACKENDS,
   DEFAULT_EVENT_ID,
@@ -20,11 +22,13 @@ import {
   type SingleReservationFeedback,
 } from './BackendPanel';
 import { ErrorBand } from './ErrorBand';
+import { IncidentNarrative } from './IncidentNarrative';
 
 function useBackendPanelController(target: BackendTarget, enabled: boolean) {
   const queryClient = useQueryClient();
   const [burstSummary, setBurstSummary] = useState<BurstSummary | null>(null);
   const [singleFeedback, setSingleFeedback] = useState<SingleReservationFeedback | null>(null);
+  const [observedCapacityConflict, setObservedCapacityConflict] = useState(false);
 
   const query = useQuery({
     ...eventDetailQueryOptions(target, DEFAULT_EVENT_ID),
@@ -41,6 +45,21 @@ function useBackendPanelController(target: BackendTarget, enabled: boolean) {
     onSuccess: async (summary) => {
       setBurstSummary(summary);
       setSingleFeedback(null);
+      if (summary.capacityConflicts > 0) {
+        setObservedCapacityConflict(true);
+      }
+      await invalidate();
+    },
+  });
+
+  const retryMutation = useMutation({
+    mutationFn: (count: number) => runRetryWave(target, DEFAULT_EVENT_ID, count),
+    onSuccess: async (summary) => {
+      setBurstSummary(summary);
+      setSingleFeedback(null);
+      if (summary.capacityConflicts > 0) {
+        setObservedCapacityConflict(true);
+      }
       await invalidate();
     },
   });
@@ -50,6 +69,7 @@ function useBackendPanelController(target: BackendTarget, enabled: boolean) {
     onSuccess: (updated) => {
       setBurstSummary(null);
       setSingleFeedback(null);
+      setObservedCapacityConflict(false);
       queryClient.setQueryData(eventDetailQueryKey(target, DEFAULT_EVENT_ID), updated);
     },
   });
@@ -67,6 +87,9 @@ function useBackendPanelController(target: BackendTarget, enabled: boolean) {
     onError: async (error) => {
       if (error instanceof ApiError && error.status === 409 && error.problem !== null) {
         setSingleFeedback({ kind: 'conflict', problem: error.problem });
+        if (error.problem.errorCode === 'EVENT_CAPACITY_EXCEEDED') {
+          setObservedCapacityConflict(true);
+        }
       } else {
         const message = error instanceof Error ? error.message : '予約リクエストに失敗しました';
         setSingleFeedback({ kind: 'error', message });
@@ -80,10 +103,12 @@ function useBackendPanelController(target: BackendTarget, enabled: boolean) {
     query,
     burstSummary,
     singleFeedback,
-    isBurstRunning: burstMutation.isPending,
+    observedCapacityConflict,
+    isBurstRunning: burstMutation.isPending || retryMutation.isPending,
     isResetting: resetMutation.isPending,
     isReservingSingle: singleMutation.isPending,
     runBurst: () => burstMutation.mutateAsync(),
+    runRetry: (count: number) => retryMutation.mutateAsync(count),
     runReset: () => resetMutation.mutateAsync(),
     reserveSingle: async (guestName: string) => {
       try {
@@ -120,6 +145,19 @@ export function OverbookingLabPage() {
     void Promise.allSettled([naive.runReset(), guarded.runReset()]);
   }
 
+  function handleRetryGuarded(requestCount: number) {
+    void guarded.runRetry(requestCount);
+  }
+
+  const narrative = buildLabNarrative({
+    viewMode,
+    naiveEvent: naive.query.data ?? null,
+    guardedEvent: guarded.query.data ?? null,
+    naiveBurst: naive.burstSummary,
+    guardedBurst: guarded.burstSummary,
+    guardedObservedCapacityConflict: guarded.observedCapacityConflict,
+  });
+
   const controllers = visibleTargets.map((target) => (target === 'naive' ? naive : guarded));
 
   return (
@@ -129,8 +167,7 @@ export function OverbookingLabPage() {
           <span className="hero-band__eyebrow">TLA+ × Spring Boot Concurrency Lab</span>
           <h1 className="hero-band__title">オーバーブッキング防止 並列比較デモ</h1>
           <p className="hero-band__subtitle">
-            定員 5 + 許容オーバーブッキング枠 1（上限 6）のイベントへ同時 10 件の予約を送り、
-            ロックなしの TOCTOU 破綻と、楽観ロック（CAS）＋RFC 9457 エラー応答の挙動を比較します。
+            定員 5 + 許容枠 1（上限 6）へ同時 10 件の予約を送り、TOCTOU 破綻と楽観ロック（CAS）の競合挙動を時間軸で比較します。
           </p>
         </div>
 
@@ -155,6 +192,12 @@ export function OverbookingLabPage() {
           </div>
         ) : null}
       </section>
+
+      <IncidentNarrative
+        narrative={narrative}
+        isBusy={isAnyBusy}
+        onRetryGuarded={handleRetryGuarded}
+      />
 
       <div
         className={

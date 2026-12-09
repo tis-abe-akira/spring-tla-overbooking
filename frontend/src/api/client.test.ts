@@ -6,6 +6,7 @@ import {
   parseEventDetail,
   resetEvent,
   runConcurrentBurst,
+  runRetryWave,
 } from './client';
 
 function jsonResponse(body: unknown, status = 200, contentType = 'application/json'): Response {
@@ -83,7 +84,7 @@ describe('API client boundary parsing and burst requests', () => {
     });
   });
 
-  it('fires 10 concurrent reservations and summarizes 6 confirmed + 4 conflicts', async () => {
+  it('fires 10 concurrent reservations and records per-request timing and conflict breakdown', async () => {
     let callIndex = 0;
     const fetchMock = vi.fn<typeof fetch>().mockImplementation(async (_input, init) => {
       callIndex += 1;
@@ -97,7 +98,7 @@ describe('API client boundary parsing and burst requests', () => {
           ? parsedBody.guestName
           : `Guest-${callIndex}`;
 
-      if (callIndex <= 6) {
+      if (callIndex <= 5) {
         return jsonResponse(
           {
             id: callIndex,
@@ -108,6 +109,20 @@ describe('API client boundary parsing and burst requests', () => {
             version: callIndex,
           },
           201,
+        );
+      }
+
+      if (callIndex <= 8) {
+        return jsonResponse(
+          {
+            type: 'urn:overbooking:optimistic-lock-conflict',
+            title: 'Optimistic lock conflict',
+            status: 409,
+            detail: 'Concurrent update detected for event 1.',
+            errorCode: 'OPTIMISTIC_LOCK_CONFLICT',
+          },
+          409,
+          'application/problem+json',
         );
       }
 
@@ -129,16 +144,61 @@ describe('API client boundary parsing and burst requests', () => {
 
     expect(fetchMock).toHaveBeenCalledTimes(10);
     expect(summary.total).toBe(10);
-    expect(summary.confirmed).toBe(6);
-    expect(summary.conflicts).toBe(4);
+    expect(summary.confirmed).toBe(5);
+    expect(summary.conflicts).toBe(5);
+    expect(summary.lockConflicts).toBe(3);
+    expect(summary.capacityConflicts).toBe(2);
+    expect(summary.otherConflicts).toBe(0);
     expect(summary.errors).toBe(0);
+    expect(summary.totalDurationMs).toBeGreaterThanOrEqual(0);
+    expect(summary.attempts).toHaveLength(10);
+
+    summary.attempts.forEach((attempt, idx) => {
+      expect(attempt.requestIndex).toBe(idx + 1);
+      expect(attempt.startedAtMs).toBeGreaterThanOrEqual(0);
+      expect(attempt.finishedAtMs).toBeGreaterThanOrEqual(attempt.startedAtMs);
+      expect(attempt.durationMs).toBeGreaterThanOrEqual(0);
+    });
+
     expect(summary.sampleProblem).toEqual({
       status: 409,
-      title: 'Event capacity exceeded',
-      detail: 'Event 1 has reached maxAllowed (6).',
-      type: 'urn:overbooking:capacity-exceeded',
-      errorCode: 'EVENT_CAPACITY_EXCEEDED',
+      title: 'Optimistic lock conflict',
+      detail: 'Concurrent update detected for event 1.',
+      type: 'urn:overbooking:optimistic-lock-conflict',
+      errorCode: 'OPTIMISTIC_LOCK_CONFLICT',
     });
+  });
+
+  it('sends retry wave with Retry-XX guest prefix', async () => {
+    const receivedGuests: string[] = [];
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async (_input, init) => {
+      const parsed: unknown = JSON.parse(typeof init?.body === 'string' ? init.body : '{}');
+      const guestName =
+        typeof parsed === 'object' &&
+        parsed !== null &&
+        'guestName' in parsed &&
+        typeof parsed.guestName === 'string'
+          ? parsed.guestName
+          : '';
+      receivedGuests.push(guestName);
+      return jsonResponse(
+        {
+          type: 'urn:overbooking:capacity-exceeded',
+          title: 'Event capacity exceeded',
+          status: 409,
+          detail: 'Event 1 has reached maxAllowed (6).',
+          errorCode: 'EVENT_CAPACITY_EXCEEDED',
+        },
+        409,
+        'application/problem+json',
+      );
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const summary = await runRetryWave('guarded', 1, 3);
+
+    expect(receivedGuests).toEqual(['Retry-01', 'Retry-02', 'Retry-03']);
+    expect(summary.capacityConflicts).toBe(3);
   });
 
   it('fetches and resets event detail via target proxy paths', async () => {

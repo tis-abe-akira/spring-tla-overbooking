@@ -53,32 +53,43 @@ export interface ProblemDetailInfo {
   readonly errorCode: string | null;
 }
 
+export interface BurstAttemptTiming {
+  readonly requestIndex: number;
+  readonly startedAtMs: number;
+  readonly finishedAtMs: number;
+  readonly durationMs: number;
+}
+
 export type BurstAttemptResult =
-  | {
+  | (BurstAttemptTiming & {
       readonly kind: 'confirmed';
       readonly guestName: string;
       readonly status: number;
       readonly reservation: ReservationConfirmation;
-    }
-  | {
+    })
+  | (BurstAttemptTiming & {
       readonly kind: 'conflict';
       readonly guestName: string;
       readonly status: number;
       readonly problem: ProblemDetailInfo;
-    }
-  | {
+    })
+  | (BurstAttemptTiming & {
       readonly kind: 'error';
       readonly guestName: string;
       readonly status: number | null;
       readonly message: string;
-    };
+    });
 
 export interface BurstSummary {
   readonly startedAt: string;
   readonly total: number;
   readonly confirmed: number;
   readonly conflicts: number;
+  readonly lockConflicts: number;
+  readonly capacityConflicts: number;
+  readonly otherConflicts: number;
   readonly errors: number;
+  readonly totalDurationMs: number;
   readonly sampleProblem: ProblemDetailInfo | null;
   readonly attempts: readonly BurstAttemptResult[];
 }
@@ -143,27 +154,11 @@ export function computeOverflowCount(event: EventDetail): number {
   return Math.max(effectiveCount - event.maxAllowed, 0);
 }
 
-export interface CapacitySegments {
-  readonly basePct: number;
-  readonly bufferPct: number;
-  readonly overflowPct: number;
-  readonly overflowCount: number;
-}
-
-export function computeCapacitySegments(event: EventDetail): CapacitySegments {
-  const occupied = Math.max(event.reservedCount, event.actualReservationCount);
-  const scaleMax = Math.max(event.maxAllowed, occupied, 1);
-  const baseCount = Math.min(occupied, event.capacity);
-  const allowedBuffer = Math.max(event.maxAllowed - event.capacity, 0);
-  const bufferCount = Math.min(Math.max(occupied - event.capacity, 0), allowedBuffer);
-  const overflowCount = Math.max(occupied - event.maxAllowed, 0);
-
-  return {
-    basePct: (baseCount / scaleMax) * 100,
-    bufferPct: (bufferCount / scaleMax) * 100,
-    overflowPct: (overflowCount / scaleMax) * 100,
-    overflowCount,
-  };
+export function roundMs(value: number): number {
+  if (!Number.isFinite(value) || value <= 0) {
+    return 0;
+  }
+  return Math.round(value * 10) / 10;
 }
 
 export function summarizeBurst(
@@ -172,16 +167,31 @@ export function summarizeBurst(
 ): BurstSummary {
   let confirmed = 0;
   let conflicts = 0;
+  let lockConflicts = 0;
+  let capacityConflicts = 0;
+  let otherConflicts = 0;
   let errors = 0;
+  let totalDurationMs = 0;
   let sampleProblem: ProblemDetailInfo | null = null;
 
   for (const attempt of attempts) {
+    if (attempt.finishedAtMs > totalDurationMs) {
+      totalDurationMs = attempt.finishedAtMs;
+    }
+
     switch (attempt.kind) {
       case 'confirmed':
         confirmed += 1;
         break;
       case 'conflict':
         conflicts += 1;
+        if (attempt.problem.errorCode === 'OPTIMISTIC_LOCK_CONFLICT') {
+          lockConflicts += 1;
+        } else if (attempt.problem.errorCode === 'EVENT_CAPACITY_EXCEEDED') {
+          capacityConflicts += 1;
+        } else {
+          otherConflicts += 1;
+        }
         if (sampleProblem === null) {
           sampleProblem = attempt.problem;
         }
@@ -201,7 +211,11 @@ export function summarizeBurst(
     total: attempts.length,
     confirmed,
     conflicts,
+    lockConflicts,
+    capacityConflicts,
+    otherConflicts,
     errors,
+    totalDurationMs: roundMs(totalDurationMs),
     sampleProblem,
     attempts,
   };
