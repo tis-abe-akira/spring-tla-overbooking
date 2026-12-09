@@ -9,6 +9,7 @@ import {
   type EventStatusKind,
   type ProblemDetailInfo,
 } from '../lib/overbooking';
+import { HelpPopover } from './HelpPopover';
 import { RaceTimeline } from './RaceTimeline';
 import { SeatSlotGrid } from './SeatSlotGrid';
 
@@ -32,6 +33,7 @@ export interface BackendPanelProps {
   readonly event: EventDetail;
   readonly burstSummary: BurstSummary | null;
   readonly singleFeedback: SingleReservationFeedback | null;
+  readonly showPanelActions: boolean;
   readonly isBurstRunning: boolean;
   readonly isResetting: boolean;
   readonly isReservingSingle: boolean;
@@ -80,20 +82,16 @@ function StatusPill({
     case 'overbooked': {
       const overflowCount = computeOverflowCount(event);
       return (
-        <div className="status-pill status-pill--overbooked" role="alert">
-          <span className="status-pill__label">オーバーブッキング発生！</span>
-          <span className="status-pill__detail numeric">
-            上限 {event.maxAllowed} 件を +{overflowCount} 件超過
-          </span>
-        </div>
+        <span className="status-pill status-pill--overbooked numeric" role="alert">
+          オーバーブッキング +{overflowCount}
+        </span>
       );
     }
     case 'full':
       return (
-        <div className="status-pill status-pill--full" role="status">
-          <span className="status-pill__label">満席 · 上限遵守</span>
-          <span className="status-pill__detail numeric">上限 {event.maxAllowed} 件到達</span>
-        </div>
+        <span className="status-pill status-pill--full" role="status">
+          満席 · 上限遵守
+        </span>
       );
     case 'normal': {
       const remaining = Math.max(
@@ -101,10 +99,9 @@ function StatusPill({
         0,
       );
       return (
-        <div className="status-pill status-pill--normal" role="status">
-          <span className="status-pill__label">正常 · 残 {remaining}</span>
-          <span className="status-pill__detail numeric">上限 {event.maxAllowed} 件内</span>
-        </div>
+        <span className="status-pill status-pill--normal numeric" role="status">
+          正常 · 残 {remaining}
+        </span>
       );
     }
     default: {
@@ -151,6 +148,7 @@ export function BackendPanel({
   event,
   burstSummary,
   singleFeedback,
+  showPanelActions,
   isBurstRunning,
   isResetting,
   isReservingSingle,
@@ -165,6 +163,7 @@ export function BackendPanel({
 
   const status = deriveEventStatus(event);
   const isBusy = isBurstRunning || isResetting || isReservingSingle;
+  const panelTitle = meta.target === 'naive' ? 'ガードなし' : 'ガードあり';
   const panelClass = [
     'backend-panel',
     `backend-panel--${meta.target}`,
@@ -184,28 +183,22 @@ export function BackendPanel({
   }
 
   return (
-    <article
-      className={panelClass}
-      aria-labelledby={headingId}
-    >
+    <article className={panelClass} aria-labelledby={headingId}>
       <header className="backend-panel__header">
         <div className="backend-panel__title-group">
           <h2 id={headingId} className="backend-panel__title">
-            {meta.label}
+            {panelTitle}
           </h2>
-          <p className="backend-panel__subtitle">
-            <span className="backend-panel__mechanism">{meta.mechanism}</span>
-            <span aria-hidden="true">·</span>
-            <span>{event.name}</span>
-          </p>
+          <span className="backend-panel__port numeric">:{meta.port}</span>
+          <HelpPopover
+            label={`${panelTitle}の仕組みを表示`}
+            title={`${panelTitle} (:${meta.port})`}
+          >
+            <p className="help-popover__lead">{meta.mechanism}</p>
+            <p>{meta.guardSummary}</p>
+          </HelpPopover>
         </div>
-        <span className={`port-badge port-badge--${meta.target} numeric`}>
-          <span
-            className={`port-badge__dot port-badge__dot--${meta.target}`}
-            aria-hidden="true"
-          />
-          :{meta.port}
-        </span>
+        <StatusPill status={status} event={event} />
       </header>
 
       <div className="stat-hero">
@@ -219,59 +212,47 @@ export function BackendPanel({
           >
             {event.reservedCount}
           </span>
-          <span className="stat-hero__divider" aria-hidden="true">/</span>
+          <span className="stat-hero__divider" aria-hidden="true">
+            /
+          </span>
           <span className="stat-hero__max numeric">{event.maxAllowed}</span>
         </div>
 
-        <div className="stat-hero__right">
-          <StatusPill status={status} event={event} />
-          <div className="telemetry-chips numeric">
-            <span className="telemetry-chip">
-              定員 {event.capacity} + {event.overbookingLimit}
-            </span>
-            <span
-              className={
-                event.countConsistent
-                  ? 'telemetry-chip'
-                  : 'telemetry-chip telemetry-chip--alert'
-              }
-            >
-              DB実件数 {event.actualReservationCount}
-            </span>
-            <span className="telemetry-chip">Version v{event.version}</span>
-            <span
-              className={
-                event.countConsistent
-                  ? 'telemetry-chip telemetry-chip--ok'
-                  : 'telemetry-chip telemetry-chip--alert'
-              }
-            >
-              {event.countConsistent ? '整合' : '不整合'}
-            </span>
-          </div>
-        </div>
+        <p className="stat-hero__telemetry numeric">
+          <span>DB実件数 {event.actualReservationCount}</span>
+          <span aria-hidden="true"> · </span>
+          <span>v{event.version}</span>
+          {!event.countConsistent ? (
+            <>
+              <span aria-hidden="true"> · </span>
+              <span className="stat-hero__mismatch">不整合</span>
+            </>
+          ) : null}
+        </p>
       </div>
 
-      <div className="action-row">
-        <button
-          type="button"
-          className="button button-primary"
-          disabled={isBusy}
-          onClick={onBurstAttack}
-        >
-          {isBurstRunning ? '同時10件送信中…' : '同時10件予約アタック'}
-          <span className="visually-hidden">（{meta.shortLabel}）</span>
-        </button>
-        <button
-          type="button"
-          className="button button-secondary"
-          disabled={isBusy}
-          onClick={onReset}
-        >
-          {isResetting ? 'リセット中…' : 'データリセット'}
-          <span className="visually-hidden">（{meta.shortLabel}）</span>
-        </button>
-      </div>
+      {showPanelActions ? (
+        <div className="action-row">
+          <button
+            type="button"
+            className="button button-primary"
+            disabled={isBusy}
+            onClick={onBurstAttack}
+          >
+            {isBurstRunning ? '同時10件送信中…' : '同時10件アタック'}
+            <span className="visually-hidden">（{meta.shortLabel}）</span>
+          </button>
+          <button
+            type="button"
+            className="button button-secondary"
+            disabled={isBusy}
+            onClick={onReset}
+          >
+            {isResetting ? 'リセット中…' : 'リセット'}
+            <span className="visually-hidden">（{meta.shortLabel}）</span>
+          </button>
+        </div>
+      ) : null}
 
       <SeatSlotGrid event={event} burstSummary={burstSummary} />
 
@@ -280,7 +261,7 @@ export function BackendPanel({
       <details className="panel-drawer" open={singleFeedback !== null ? true : undefined}>
         <summary className="panel-drawer__summary">
           <span className="panel-drawer__label">
-            手動 1 件予約・全予約ログ（{event.reservations.length} 件）
+            手動予約・予約一覧（{event.reservations.length} 件）
           </span>
           <span className="panel-drawer__chevron" aria-hidden="true">
             ▾
@@ -340,7 +321,7 @@ export function BackendPanel({
                 {event.reservations.length === 0 ? (
                   <tr>
                     <td colSpan={3} className="empty-state">
-                      まだ予約はありません。「同時10件予約アタック」または「1件予約」を試してください。
+                      まだ予約はありません。「同時10件アタック」または「1件予約」を試してください。
                     </td>
                   </tr>
                 ) : (

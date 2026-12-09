@@ -40,7 +40,7 @@ function createEventDetail(overrides: Partial<EventDetail> = {}): EventDetail {
 }
 
 describe('BackendPanel', () => {
-  it('renders stat hero, seat map, standby SQL preview, and triggers burst/reset/single actions', async () => {
+  it('renders clean header, single-line telemetry, ? popovers, and single-pane actions when showPanelActions is true', async () => {
     const user = userEvent.setup();
     const onBurstAttack = vi.fn();
     const onReset = vi.fn();
@@ -52,6 +52,7 @@ describe('BackendPanel', () => {
         event={createEventDetail()}
         burstSummary={null}
         singleFeedback={null}
+        showPanelActions
         isBurstRunning={false}
         isResetting={false}
         isReservingSingle={false}
@@ -61,27 +62,63 @@ describe('BackendPanel', () => {
       />,
     );
 
+    expect(screen.getByRole('heading', { name: 'ガードあり' })).toBeInTheDocument();
+    expect(screen.getByText(':8082')).toBeInTheDocument();
     expect(screen.getByText('正常 · 残 4')).toBeInTheDocument();
-    expect(screen.getByText('定員 5 + 1')).toBeInTheDocument();
-    expect(screen.getByText('Version v2')).toBeInTheDocument();
-    expect(screen.getByText('整合')).toBeInTheDocument();
+    expect(screen.getByText('DB実件数 2')).toBeInTheDocument();
+    expect(screen.getByText('v2')).toBeInTheDocument();
+    expect(screen.queryByText('不整合')).not.toBeInTheDocument();
     expect(screen.getByText('許容+1')).toBeInTheDocument();
-    expect(screen.getByText('上限ウォール MAX 6 (WithinAllowedLimit)')).toBeInTheDocument();
+    expect(screen.getByText('上限 6')).toBeInTheDocument();
     expect(screen.getByText('STANDBY')).toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: /同時10件予約アタック/ }));
+    // Backend mechanism lives in ? popover
+    await user.click(screen.getByRole('button', { name: 'ガードありの仕組みを表示' }));
+    expect(screen.getByText('JdbcClient 楽観ロック (CAS)')).toBeVisible();
+
+    // Invariant details live in ? popover
+    await user.click(screen.getByRole('button', { name: '不変条件の説明を表示' }));
+    expect(screen.getByText(/reservedCount <= capacity \(5\) \+ overbookingLimit \(1\)/)).toBeVisible();
+
+    await user.click(screen.getByRole('button', { name: /同時10件アタック/ }));
     expect(onBurstAttack).toHaveBeenCalledTimes(1);
 
-    await user.click(screen.getByRole('button', { name: /データリセット/ }));
+    await user.click(screen.getByRole('button', { name: /リセット/ }));
     expect(onReset).toHaveBeenCalledTimes(1);
 
-    await user.click(screen.getByText(/手動 1 件予約・全予約ログ/));
+    await user.click(screen.getByText(/手動予約・予約一覧/));
     const input = screen.getByLabelText(/ゲスト名/);
     await user.type(input, 'Alice');
     await user.click(screen.getByRole('button', { name: /1件予約/ }));
 
     expect(onReserveSingle).toHaveBeenCalledWith('Alice');
     expect(input).toHaveValue('');
+  });
+
+  it('omits duplicate panel burst/reset buttons when showPanelActions is false and shows 不整合 on mismatch', () => {
+    render(
+      <BackendPanel
+        meta={BACKENDS.naive}
+        event={createEventDetail({
+          reservedCount: 4,
+          actualReservationCount: 5,
+          countConsistent: false,
+        })}
+        burstSummary={null}
+        singleFeedback={null}
+        showPanelActions={false}
+        isBurstRunning={false}
+        isResetting={false}
+        isReservingSingle={false}
+        onBurstAttack={vi.fn()}
+        onReset={vi.fn()}
+        onReserveSingle={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByRole('button', { name: /同時10件アタック/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /リセット/ })).not.toBeInTheDocument();
+    expect(screen.getByText('不整合')).toBeInTheDocument();
   });
 
   it('renders 5 base seats, 1 buffer seat, and 4 overflow tiles past the invariant wall when overbooked', () => {
@@ -103,6 +140,7 @@ describe('BackendPanel', () => {
         })}
         burstSummary={null}
         singleFeedback={null}
+        showPanelActions={false}
         isBurstRunning={false}
         isResetting={false}
         isReservingSingle={false}
@@ -113,8 +151,7 @@ describe('BackendPanel', () => {
     );
 
     const alert = screen.getByRole('alert');
-    expect(alert).toHaveTextContent('オーバーブッキング発生！');
-    expect(alert).toHaveTextContent('上限 6 件を +4 件超過');
+    expect(alert).toHaveTextContent('オーバーブッキング +4');
 
     const allowedList = screen.getByRole('list', { name: '上限内スロット 1 から 6' });
     expect(within(allowedList).getAllByRole('listitem')).toHaveLength(6);
@@ -126,7 +163,7 @@ describe('BackendPanel', () => {
     expect(within(overflowList).getByText('#10 超過')).toBeInTheDocument();
   });
 
-  it('renders 10 timeline lanes and switches the RFC 9457 inspector when clicking lanes', async () => {
+  it('renders 10 timeline lanes, quiet 409 summary line, and switches the RFC 9457 inspector when clicking lanes', async () => {
     const user = userEvent.setup();
     const attempts: BurstAttemptResult[] = [
       ...Array.from({ length: 6 }, (_, idx): BurstAttemptResult => ({
@@ -198,6 +235,7 @@ describe('BackendPanel', () => {
         })}
         burstSummary={summary}
         singleFeedback={null}
+        showPanelActions={false}
         isBurstRunning={false}
         isResetting={false}
         isReservingSingle={false}
@@ -208,7 +246,7 @@ describe('BackendPanel', () => {
     );
 
     expect(screen.getByText('満席 · 上限遵守')).toBeInTheDocument();
-    expect(screen.getByText('409 × 4 弾かれた要求')).toBeInTheDocument();
+    expect(screen.getByText('409 で 4 件をブロック（LOCK 1 / FULL 3）')).toBeInTheDocument();
 
     const laneGroup = screen.getByRole('group', { name: 'リクエストレーン一覧' });
     const laneButtons = within(laneGroup).getAllByRole('button');

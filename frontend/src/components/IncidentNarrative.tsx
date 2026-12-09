@@ -1,4 +1,5 @@
 import type { LabNarrative } from '../lib/narrative';
+import { HelpPopover } from './HelpPopover';
 
 export interface IncidentNarrativeProps {
   readonly narrative: LabNarrative;
@@ -11,33 +12,37 @@ export function IncidentNarrative({
   isBusy,
   onRetryGuarded,
 }: IncidentNarrativeProps) {
+  if (narrative.phase === 'idle') {
+    return null;
+  }
+
   const { action } = narrative;
 
   return (
     <aside
-      className={`narrative-strip narrative-strip--${narrative.tone}`}
+      className={`summary-strip summary-strip--${narrative.tone}`}
       aria-label="インシデント診断"
     >
-      <div className="narrative-strip__content">
-        <div className="narrative-strip__meta">
-          <span className="narrative-strip__eyebrow">{narrative.eyebrow}</span>
-          <div className="narrative-strip__specs">
+      <div className="summary-strip__main">
+        <span className={`summary-strip__dot summary-strip__dot--${narrative.tone}`} aria-hidden="true" />
+        <p className="summary-strip__headline">{narrative.headline}</p>
+        <HelpPopover label="診断の詳細を表示" title="何が起きたか">
+          <p>{narrative.diagnosis}</p>
+          <div className="help-popover__chips">
             {narrative.specs.map((spec) => (
               <span key={spec} className="spec-chip">
                 {spec}
               </span>
             ))}
           </div>
-        </div>
-        <h2 className="narrative-strip__headline">{narrative.headline}</h2>
-        <p className="narrative-strip__body">{narrative.diagnosis}</p>
+        </HelpPopover>
       </div>
 
       {action.kind === 'retry-guarded' || action.kind === 'probe-full-guarded' ? (
-        <div className="narrative-strip__cta">
+        <div className="summary-strip__cta">
           <button
             type="button"
-            className="button button-dark narrative-strip__button"
+            className="button button-secondary summary-strip__button"
             disabled={isBusy}
             onClick={() => onRetryGuarded(action.requestCount)}
           >
@@ -45,8 +50,8 @@ export function IncidentNarrative({
           </button>
         </div>
       ) : action.badgeLabel !== null ? (
-        <div className="narrative-strip__cta">
-          <span className="narrative-strip__verified-badge" role="status">
+        <div className="summary-strip__cta">
+          <span className="summary-strip__verified" role="status">
             {action.badgeLabel}
           </span>
         </div>

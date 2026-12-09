@@ -6,6 +6,7 @@ import {
   type EventDetail,
   type ProblemDetailInfo,
 } from '../lib/overbooking';
+import { HelpPopover } from './HelpPopover';
 
 export interface RaceTimelineProps {
   readonly target: BackendTarget;
@@ -98,6 +99,20 @@ function classifyLane(
   }
 }
 
+function TimelineHelp() {
+  return (
+    <HelpPopover
+      tone="dark"
+      label="タイムラインの見方を表示"
+      title="RACE TIMELINE の見方"
+    >
+      <p>
+        各バーは同時リクエストの開始〜完了時間（ms）を示します。レーンをクリックすると、HTTP 応答や RFC 9457 ProblemDetail（LOCK / FULL）の詳細を確認できます。
+      </p>
+    </HelpPopover>
+  );
+}
+
 function ProblemDetailInspector({
   laneLabel,
   guestName,
@@ -113,7 +128,7 @@ function ProblemDetailInspector({
     <div className="race-inspector">
       <div className="race-inspector__header">
         <span className="race-inspector__title">
-          {laneLabel} · RFC 9457 ProblemDetail · HTTP {problem.status}
+          {laneLabel} · RFC 9457 · HTTP {problem.status}
         </span>
         {timingText !== null ? (
           <span className="race-inspector__timing numeric">{timingText}</span>
@@ -243,17 +258,15 @@ export function RaceTimeline({ target, event, burstSummary }: RaceTimelineProps)
     return (
       <div className="race-terminal race-terminal--standby">
         <div className="race-terminal__header">
-          <span className="race-terminal__title">CONCURRENCY RACE TIMELINE</span>
-          <span className="race-terminal__badge">STANDBY</span>
+          <div className="race-terminal__title-group">
+            <span className="race-terminal__title">RACE TIMELINE</span>
+            <TimelineHelp />
+          </div>
+          <span className="race-terminal__status numeric">STANDBY</span>
         </div>
         <pre className="race-terminal__sql">
           <code>{sqlPreview}</code>
         </pre>
-        <p className="race-terminal__hint">
-          {target === 'naive'
-            ? '50ms の TOCTOU 窓により同時10件が同じ残枠を参照します。アタックを実行すると全レーンの時間軸が表示されます。'
-            : 'CAS 条件付き UPDATE で競合を 409 で遮断します。アタックを実行すると各レーンの成否と RFC 9457 応答を検査できます。'}
-        </p>
       </div>
     );
   }
@@ -275,19 +288,20 @@ export function RaceTimeline({ target, event, burstSummary }: RaceTimelineProps)
   return (
     <div className="race-terminal">
       <div className="race-terminal__header">
-        <span className="race-terminal__title">RACE TIMELINE</span>
+        <div className="race-terminal__title-group">
+          <span className="race-terminal__title">RACE TIMELINE</span>
+          <TimelineHelp />
+        </div>
         <div className="race-terminal__stats numeric">
-          <span className="race-stat race-stat--confirmed">確定 {burstSummary.confirmed} 件</span>
+          <span className="race-stat race-stat--confirmed">確定 {burstSummary.confirmed}</span>
           {burstSummary.conflicts > 0 ? (
-            <span className="race-stat race-stat--conflict">
-              409 競合拒否 {burstSummary.conflicts} 件
-            </span>
+            <span className="race-stat race-stat--conflict">409拒否 {burstSummary.conflicts}</span>
           ) : null}
           {burstSummary.errors > 0 ? (
-            <span className="race-stat race-stat--error">エラー {burstSummary.errors} 件</span>
+            <span className="race-stat race-stat--error">エラー {burstSummary.errors}</span>
           ) : null}
           <span className="race-stat race-stat--duration">
-            総計 {Math.round(burstSummary.totalDurationMs)}ms
+            {Math.round(burstSummary.totalDurationMs)}ms
           </span>
         </div>
       </div>
