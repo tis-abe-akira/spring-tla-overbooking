@@ -11,3 +11,6 @@ spec/states/
 spec/*.old
 .jqwik-database
 todo.md
+
+.env
+.envrc
