@@ -22,6 +22,10 @@ run = "./gradlew :backend-naive:test"
 description = "Run checks for backend-guarded"
 run = "./gradlew :backend-guarded:check"
 
+[tasks."mutation:guarded"]
+description = "Run PITest mutation testing for backend-guarded"
+run = "./gradlew :backend-guarded:pitest"
+
 [tasks."dev:naive"]
 description = "Start backend-naive with Spring Boot"
 run = "./gradlew :backend-naive:bootRun"

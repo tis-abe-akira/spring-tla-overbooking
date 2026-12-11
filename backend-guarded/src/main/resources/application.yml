@@ -7,6 +7,14 @@ spring:
     driver-class-name: org.h2.Driver
     username: sa
     password: ""
+    hikari:
+      maximum-pool-size: 20
   sql:
     init:
       mode: always
+
+lab:
+  guarded:
+    max-overtakes: 3
+    max-concurrent-commits: 4
+    max-cas-retries: 50

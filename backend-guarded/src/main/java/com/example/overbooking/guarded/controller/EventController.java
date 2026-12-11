@@ -2,6 +2,8 @@ package com.example.overbooking.guarded.controller;
 
 import com.example.overbooking.guarded.service.EventReservationService;
 import com.example.overbooking.guarded.service.ReservationConfirmation;
+import com.example.overbooking.guarded.service.SimulationResult;
+import com.example.overbooking.guarded.service.SimulationSpec;
 import jakarta.validation.Valid;
 import java.util.List;
 import org.springframework.http.HttpStatus;
@@ -36,12 +38,20 @@ public class EventController {
     @PostMapping("/{eventId}/reservations")
     public ResponseEntity<ReservationResponse> createReservation(
             @PathVariable long eventId, @Valid @RequestBody CreateReservationRequest request) {
-        ReservationConfirmation confirmation = service.reserve(eventId, request.guestName());
+        ReservationConfirmation confirmation = service.reserve(eventId, request.guestName(), request.resolvedTier());
         return ResponseEntity.status(HttpStatus.CREATED).body(ReservationResponse.from(confirmation));
     }
 
     @PostMapping("/{eventId}/reset")
     public EventDetailResponse resetEvent(@PathVariable long eventId) {
         return EventDetailResponse.from(service.resetEvent(eventId));
+    }
+
+    @PostMapping("/{eventId}/simulate")
+    public SimulationResultResponse simulateBurst(
+            @PathVariable long eventId, @Valid @RequestBody(required = false) SimulationRequest request) {
+        SimulationSpec spec = request == null ? SimulationRequest.defaultSpec() : request.toSpec();
+        SimulationResult result = service.simulateBurst(eventId, spec);
+        return SimulationResultResponse.from(result);
     }
 }

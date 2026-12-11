@@ -2,11 +2,18 @@ package com.example.overbooking.guarded;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.example.overbooking.guarded.domain.ApplicantTier;
 import com.example.overbooking.guarded.domain.EventState;
 import com.example.overbooking.guarded.domain.OverbookingPolicy;
+import com.example.overbooking.guarded.domain.PriorityScheduler;
+import com.example.overbooking.guarded.domain.QueuedRequest;
 import com.example.overbooking.guarded.domain.ReservationDecision;
+import com.example.overbooking.guarded.domain.ReservationRecord;
+import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import net.jqwik.api.Arbitraries;
 import net.jqwik.api.Arbitrary;
 import net.jqwik.api.Combinators;
@@ -14,93 +21,117 @@ import net.jqwik.api.ForAll;
 import net.jqwik.api.From;
 import net.jqwik.api.Property;
 import net.jqwik.api.Provide;
+import net.jqwik.api.Tuple;
 import net.jqwik.api.constraints.IntRange;
 import net.jqwik.api.constraints.Size;
 
 class OverbookingPolicyPropertyTest {
 
-    record BookingAttempt(boolean staleVersion, String guestName) {}
+    record BookingAttempt(boolean staleVersion, ApplicantTier tier, String guestName) {}
+
+    record QueueStep(boolean enqueue, ApplicantTier tier) {}
+
+    @Provide
+    Arbitrary<ApplicantTier> weightedTiers() {
+        return Arbitraries.frequency(Tuple.of(5, ApplicantTier.PREMIUM), Tuple.of(95, ApplicantTier.STANDARD));
+    }
 
     @Provide
     Arbitrary<BookingAttempt> bookingAttempts() {
-        Arbitrary<Boolean> stale = Arbitraries.of(true, false);
+        Arbitrary<Boolean> stale = Arbitraries.frequency(Tuple.of(2, true), Tuple.of(8, false));
+        Arbitrary<ApplicantTier> tier = weightedTiers();
         Arbitrary<String> guestName =
-                Arbitraries.strings().alpha().ofMinLength(1).ofMaxLength(16);
-        return Combinators.combine(stale, guestName).as(BookingAttempt::new);
+                Arbitraries.integers().between(1, 60).map(id -> id % 5 == 0 ? "  Guest-" + id + "  " : "Guest-" + id);
+        return Combinators.combine(stale, tier, guestName).as(BookingAttempt::new);
+    }
+
+    @Provide
+    Arbitrary<QueueStep> queueSteps() {
+        Arbitrary<Boolean> enqueue = Arbitraries.frequency(Tuple.of(6, true), Tuple.of(4, false));
+        return Combinators.combine(enqueue, weightedTiers()).as(QueueStep::new);
     }
 
     @Property
-    void mixedFreshAndStaleRequestsPreserveAllOverbookingInvariants(
-            @ForAll @IntRange(min = 0, max = 50) int capacity,
-            @ForAll @IntRange(min = 0, max = 20) int overbookingLimit,
-            @ForAll @Size(min = 1, max = 100) List<@From("bookingAttempts") BookingAttempt> attempts) {
+    void weightedTierAndDuplicateStreamsPreserveAllSafetyInvariants(
+            @ForAll @IntRange(min = 1, max = 120) int capacity,
+            @ForAll @IntRange(min = 1, max = 30) int overbookingLimit,
+            @ForAll @Size(min = 1, max = 200) List<@From("bookingAttempts") BookingAttempt> attempts) {
 
         int maxAllowed = capacity + overbookingLimit;
         EventState state = new EventState(1L, "Property Workshop", capacity, overbookingLimit, 0, 0L);
-        List<String> reservations = new ArrayList<>();
+        List<ReservationRecord> reservations = new ArrayList<>();
+        Set<String> bookedGuests = new HashSet<>();
+        Instant fixedTime = Instant.parse("2026-01-01T00:00:00Z");
 
-        for (BookingAttempt attempt : attempts) {
+        for (int i = 0; i < attempts.size(); i++) {
+            BookingAttempt attempt = attempts.get(i);
             EventState previousState = state;
+            String normalizedGuest = OverbookingPolicy.normalizeGuestName(attempt.guestName());
+            boolean alreadyBooked = bookedGuests.contains(normalizedGuest);
             long expectedVersion = attempt.staleVersion()
                     ? (state.version() > 0 ? state.version() - 1 : state.version() + 1)
                     : state.version();
 
-            ReservationDecision decision = OverbookingPolicy.evaluate(state, expectedVersion, attempt.guestName());
+            ReservationDecision decision = OverbookingPolicy.evaluate(
+                    state, expectedVersion, attempt.tier(), attempt.guestName(), alreadyBooked);
 
-            if (attempt.staleVersion()) {
-                assertThat(decision).isInstanceOf(ReservationDecision.Conflict.class);
-                ReservationDecision.Conflict conflict = (ReservationDecision.Conflict) decision;
-                assertThat(conflict.expectedVersion()).isEqualTo(expectedVersion);
-                assertThat(conflict.actualVersion()).isEqualTo(previousState.version());
+            if (alreadyBooked) {
+                assertThat(decision).isEqualTo(new ReservationDecision.Duplicate(normalizedGuest));
                 assertThat(state).isEqualTo(previousState);
-            } else if (!OverbookingPolicy.hasCapacity(previousState)) {
-                assertThat(decision).isInstanceOf(ReservationDecision.Full.class);
+            } else if (!OverbookingPolicy.hasCapacity(previousState, attempt.tier())) {
+                assertThat(decision).isEqualTo(new ReservationDecision.Full(previousState, attempt.tier()));
+                assertThat(state).isEqualTo(previousState);
+            } else if (attempt.staleVersion()) {
+                assertThat(decision)
+                        .isEqualTo(new ReservationDecision.Conflict(expectedVersion, previousState.version()));
                 assertThat(state).isEqualTo(previousState);
             } else {
                 assertThat(decision).isInstanceOf(ReservationDecision.Confirmed.class);
                 ReservationDecision.Confirmed confirmed = (ReservationDecision.Confirmed) decision;
                 state = confirmed.nextState();
-                reservations.add(confirmed.guestName());
+                bookedGuests.add(confirmed.guestName());
+                reservations.add(
+                        new ReservationRecord(i + 1L, state.id(), confirmed.guestName(), confirmed.tier(), fixedTime));
             }
 
             assertThat(state.reservedCount()).isLessThanOrEqualTo(maxAllowed);
             assertThat(state.reservedCount()).isEqualTo(reservations.size());
             assertThat(state.version()).isEqualTo(state.reservedCount());
             assertThat(state.isOverbooked()).isFalse();
+            assertThat(OverbookingPolicy.countDuplicateGuests(reservations)).isZero();
+            assertThat(OverbookingPolicy.countBufferViolations(capacity, reservations))
+                    .isZero();
         }
     }
 
     @Property
-    void sequentialFreshRequestsFillExactlyUpToMaxAllowed(
-            @ForAll @IntRange(min = 0, max = 50) int capacity,
-            @ForAll @IntRange(min = 0, max = 20) int overbookingLimit,
-            @ForAll @IntRange(min = 0, max = 100) int requestCount) {
+    void prioritySchedulerEnforcesBoundedOvertakesAcrossArbitraryArrivals(
+            @ForAll @IntRange(min = 1, max = 5) int maxOvertakes,
+            @ForAll @Size(min = 1, max = 150) List<@From("queueSteps") QueueStep> steps) {
 
-        int maxAllowed = capacity + overbookingLimit;
-        EventState state = new EventState(1L, "Sequential Workshop", capacity, overbookingLimit, 0, 0L);
-        int confirmedCount = 0;
-        int fullCount = 0;
+        List<QueuedRequest<Integer>> queue = new ArrayList<>();
+        Set<Integer> enqueuedIds = new HashSet<>();
+        Set<Integer> dequeuedIds = new HashSet<>();
+        int nextId = 1;
 
-        for (int i = 0; i < requestCount; i++) {
-            ReservationDecision decision = OverbookingPolicy.evaluate(state, state.version(), "Guest-" + i);
-            switch (decision) {
-                case ReservationDecision.Confirmed confirmed -> {
-                    state = confirmed.nextState();
-                    confirmedCount++;
-                }
-                case ReservationDecision.Full ignored -> fullCount++;
-                case ReservationDecision.Conflict conflict ->
-                    throw new AssertionError("Fresh sequential request should not conflict: " + conflict);
+        for (QueueStep step : steps) {
+            if (step.enqueue() || queue.isEmpty()) {
+                int id = nextId++;
+                queue.add(new QueuedRequest<>(id, step.tier(), 0));
+                enqueuedIds.add(id);
+            } else {
+                PriorityScheduler.DequeuedResult<Integer> result = PriorityScheduler.dequeueNext(queue, maxOvertakes);
+                assertThat(result.overtakenCount()).isLessThanOrEqualTo(maxOvertakes);
+                assertThat(dequeuedIds.add(result.payload())).isTrue();
             }
         }
 
-        int expectedConfirmed = Math.min(requestCount, maxAllowed);
-        int expectedFull = Math.max(0, requestCount - maxAllowed);
+        while (!queue.isEmpty()) {
+            PriorityScheduler.DequeuedResult<Integer> result = PriorityScheduler.dequeueNext(queue, maxOvertakes);
+            assertThat(result.overtakenCount()).isLessThanOrEqualTo(maxOvertakes);
+            assertThat(dequeuedIds.add(result.payload())).isTrue();
+        }
 
-        assertThat(confirmedCount).isEqualTo(expectedConfirmed);
-        assertThat(fullCount).isEqualTo(expectedFull);
-        assertThat(state.reservedCount()).isEqualTo(expectedConfirmed);
-        assertThat(state.version()).isEqualTo(expectedConfirmed);
-        assertThat(state.isOverbooked()).isFalse();
+        assertThat(dequeuedIds).isEqualTo(enqueuedIds);
     }
 }

@@ -42,27 +42,28 @@ class ArchitectureTest {
                     .resideInAPackage("..service..")
                     .because("Transaction boundaries are owned exclusively by com.example.overbooking.guarded.service. "
                             + "Fix: remove @Transactional from controllers or repositories and move the transactional "
-                            + "use case into com.example.overbooking.guarded.service.EventReservationService."))
-            .and(
-                    classes()
-                            .that()
-                            .areAnnotatedWith("org.springframework.transaction.annotation.Transactional")
-                            .or()
-                            .areAnnotatedWith("jakarta.transaction.Transactional")
-                            .should()
-                            .resideInAPackage("..service..")
-                            .allowEmptyShould(true)
-                            .because(
-                                    "Transaction boundaries are owned exclusively by com.example.overbooking.guarded.service. "
-                                            + "Fix: remove class-level @Transactional outside com.example.overbooking.guarded.service "
-                                            + "and place transactional methods on com.example.overbooking.guarded.service.EventReservationService."));
+                            + "use case into com.example.overbooking.guarded.service.EventReservationService "
+                            + "or com.example.overbooking.guarded.service.ReservationCommitter."))
+            .and(classes()
+                    .that()
+                    .areAnnotatedWith("org.springframework.transaction.annotation.Transactional")
+                    .or()
+                    .areAnnotatedWith("jakarta.transaction.Transactional")
+                    .should()
+                    .resideInAPackage("..service..")
+                    .allowEmptyShould(true)
+                    .because("Transaction boundaries are owned exclusively by com.example.overbooking.guarded.service. "
+                            + "Fix: remove class-level @Transactional outside com.example.overbooking.guarded.service "
+                            + "and place transactional methods on com.example.overbooking.guarded.service.EventReservationService "
+                            + "or com.example.overbooking.guarded.service.ReservationCommitter."));
 
     @ArchTest
     static final ArchRule noGenericExceptionsThrown = CompositeArchRule.of(
                     GeneralCodingRules.NO_CLASSES_SHOULD_THROW_GENERIC_EXCEPTIONS.because(
                             "Throwing generic exceptions bypasses structured RFC 9457 error handling. "
                                     + "Fix: throw a concrete subclass of com.example.overbooking.guarded.exception.DomainException "
-                                    + "(EventNotFoundException, EventCapacityExceededException, or OptimisticLockConflictException) "
+                                    + "(EventNotFoundException, EventCapacityExceededException, DuplicateReservationException, "
+                                    + "or OptimisticLockConflictException) "
                                     + "so com.example.overbooking.guarded.controller.GlobalExceptionHandler maps it to ProblemDetail."))
             .and(
                     noClasses()
@@ -78,6 +79,7 @@ class ArchitectureTest {
                                     "Controller, service, and repository classes must not throw generic IllegalStateException "
                                             + "or IllegalArgumentException. "
                                             + "Fix: throw a concrete subclass of com.example.overbooking.guarded.exception.DomainException "
-                                            + "(EventNotFoundException, EventCapacityExceededException, or OptimisticLockConflictException) "
+                                            + "(EventNotFoundException, EventCapacityExceededException, DuplicateReservationException, "
+                                            + "or OptimisticLockConflictException) "
                                             + "so com.example.overbooking.guarded.controller.GlobalExceptionHandler maps it to ProblemDetail."));
 }
