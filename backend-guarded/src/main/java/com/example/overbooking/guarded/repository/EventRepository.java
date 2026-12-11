@@ -37,7 +37,7 @@ public class EventRepository {
                 .optional();
     }
 
-    public int incrementReservedCountIfVersionMatches(long eventId, long expectedVersion) {
+    public int incrementReservedCountIfVersionMatches(long eventId, long expectedVersion, int tierLimit) {
         return jdbcClient
                 .sql("""
                         UPDATE events
@@ -45,10 +45,11 @@ public class EventRepository {
                             version = version + 1
                         WHERE id = :id
                           AND version = :expectedVersion
-                          AND reserved_count < capacity + overbooking_limit
+                          AND reserved_count < :tierLimit
                         """)
                 .param("id", eventId)
                 .param("expectedVersion", expectedVersion)
+                .param("tierLimit", tierLimit)
                 .update();
     }
 

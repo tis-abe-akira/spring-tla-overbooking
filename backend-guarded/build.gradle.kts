@@ -3,6 +3,7 @@ plugins {
     id("org.springframework.boot") version "4.1.2"
     id("io.spring.dependency-management") version "1.1.7"
     id("com.diffplug.spotless") version "8.12.0"
+    id("info.solidsoft.pitest") version "1.19.0"
 }
 
 java {
@@ -34,6 +35,24 @@ spotless {
         removeUnusedImports()
         forbidWildcardImports()
     }
+}
+
+pitest {
+    pitestVersion.set("1.30.2")
+    junit5PluginVersion.set("1.2.3")
+    addJUnitPlatformLauncher.set(false)
+    targetClasses.set(
+        setOf(
+            "com.example.overbooking.guarded.domain.*",
+            "com.example.overbooking.guarded.service.PriorityAdmissionQueue",
+        ),
+    )
+    targetTests.set(setOf("com.example.overbooking.guarded.*UnitTest"))
+    threads.set(4)
+    timeoutConstInMillis.set(1000)
+    outputFormats.set(setOf("HTML", "XML"))
+    timestampedReports.set(false)
+    mutationThreshold.set(85)
 }
 
 tasks.withType<Test> {

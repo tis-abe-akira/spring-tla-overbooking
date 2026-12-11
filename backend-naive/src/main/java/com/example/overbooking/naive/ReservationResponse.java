@@ -6,4 +6,5 @@ public record ReservationResponse(
         long id,
         long eventId,
         String guestName,
+        ApplicantTier tier,
         Instant createdAt) {}

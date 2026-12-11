@@ -33,13 +33,20 @@ public class EventController {
     @PostMapping("/{eventId}/reservations")
     @ResponseStatus(HttpStatus.CREATED)
     public CreateReservationResponse createReservation(
-            @PathVariable long eventId, @RequestBody CreateReservationRequest request) {
+            @PathVariable long eventId, @RequestBody(required = false) CreateReservationRequest request) {
         String guestName = request == null ? null : request.guestName();
-        return reservationService.createReservation(eventId, guestName);
+        ApplicantTier tier = request == null ? null : request.tier();
+        return reservationService.createReservation(eventId, guestName, tier);
     }
 
     @PostMapping("/{eventId}/reset")
     public EventDetailResponse resetEvent(@PathVariable long eventId) {
         return reservationService.resetEvent(eventId);
+    }
+
+    @PostMapping("/{eventId}/simulate")
+    public SimulationResultResponse simulate(
+            @PathVariable long eventId, @RequestBody(required = false) SimulationRequest request) {
+        return reservationService.simulate(eventId, request);
     }
 }

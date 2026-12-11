@@ -6,6 +6,9 @@ import com.example.overbooking.guarded.controller.CreateReservationRequest;
 import com.example.overbooking.guarded.controller.EventDetailResponse;
 import com.example.overbooking.guarded.controller.EventSummaryResponse;
 import com.example.overbooking.guarded.controller.ReservationResponse;
+import com.example.overbooking.guarded.controller.SimulationRequest;
+import com.example.overbooking.guarded.controller.SimulationResultResponse;
+import com.example.overbooking.guarded.domain.ApplicantTier;
 import java.net.URI;
 import java.util.ArrayList;
 import java.util.List;
@@ -50,23 +53,54 @@ class ConcurrencyTest {
     }
 
     @Test
-    void tenConcurrentRequestsNeverExceedMaxAllowedAndRejectWithProblemDetail409() throws Exception {
-        int clientCount = 10;
-        CountDownLatch ready = new CountDownLatch(clientCount);
-        CountDownLatch start = new CountDownLatch(1);
+    void twoHundredConcurrentBurstEnforcesAllInvariantsAndBoundedOvertakes() {
+        SimulationResultResponse sim = restClient
+                .post()
+                .uri("/api/events/{eventId}/simulate", 1L)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(new SimulationRequest(200, 5, 10, true))
+                .retrieve()
+                .body(SimulationResultResponse.class);
 
+        assertThat(sim).isNotNull();
+        assertThat(sim.totalRequests()).isEqualTo(200);
+        assertThat(sim.premiumRequests()).isEqualTo(10);
+        assertThat(sim.standardRequests()).isEqualTo(190);
+        assertThat(sim.attempts()).hasSize(200);
+        assertThat(sim.attempts().stream().filter(a -> a.httpStatus() >= 500).count())
+                .isZero();
+        assertThat(sim.premiumSummary().confirmed()).isGreaterThan(0);
+        assertThat(sim.standardSummary().duplicateRejected()).isGreaterThan(0);
+        assertThat(sim.maxOvertakesObserved()).isLessThanOrEqualTo(3);
+
+        EventDetailResponse detail = sim.event();
+        assertThat(detail.reservedCount()).isBetween(100, 110);
+        assertThat(detail.overbooked()).isFalse();
+        assertThat(detail.countConsistent()).isTrue();
+        assertThat(detail.actualReservationCount()).isEqualTo(detail.reservedCount());
+        assertThat(detail.duplicateGuestCount()).isZero();
+        assertThat(detail.bufferViolationsCount()).isZero();
+        assertThat(detail.standardConfirmedCount()).isLessThanOrEqualTo(100);
+        assertThat(detail.standardConfirmedCount() + detail.premiumConfirmedCount())
+                .isEqualTo(detail.reservedCount());
+    }
+
+    @Test
+    void concurrentDoubleSubmitRejectsDuplicateWithRfc9457ProblemDetail() throws Exception {
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
         List<ReservationCallResult> results = new ArrayList<>();
-        try (ExecutorService pool = Executors.newFixedThreadPool(clientCount)) {
+
+        try (ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor()) {
             List<Future<ReservationCallResult>> futures = new ArrayList<>();
-            for (int i = 0; i < clientCount; i++) {
-                String guestName = "BurstGuest-" + i;
+            for (int i = 0; i < 2; i++) {
+                String guestName = i == 0 ? "Alice" : "  Alice  ";
                 futures.add(pool.submit(() -> {
                     ready.countDown();
                     start.await(5, TimeUnit.SECONDS);
-                    return postReservation(1L, guestName);
+                    return postReservation(1L, guestName, ApplicantTier.STANDARD);
                 }));
             }
-
             assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
             start.countDown();
 
@@ -75,87 +109,59 @@ class ConcurrencyTest {
             }
         }
 
-        long confirmedCount = results.stream().filter(r -> r.status() == 201).count();
+        List<ReservationCallResult> created =
+                results.stream().filter(r -> r.status() == 201).toList();
         List<ReservationCallResult> conflicts =
                 results.stream().filter(r -> r.status() == 409).toList();
-        long otherStatusCount = results.stream()
-                .filter(r -> r.status() != 201 && r.status() != 409)
-                .count();
 
-        assertThat(confirmedCount).isBetween(1L, 6L);
-        assertThat(conflicts).hasSize((int) (clientCount - confirmedCount));
-        assertThat(otherStatusCount).isZero();
+        assertThat(created).hasSize(1);
+        assertThat(conflicts).hasSize(1);
 
-        for (ReservationCallResult conflict : conflicts) {
-            assertThat(conflict.contentType()).isNotNull();
-            assertThat(MediaType.APPLICATION_PROBLEM_JSON.isCompatibleWith(conflict.contentType()))
-                    .isTrue();
-            assertThat(conflict.problem()).isNotNull();
-            assertThat(conflict.problem().getStatus()).isEqualTo(409);
-            assertThat(conflict.problem().getType()).isNotNull();
-            assertThat(conflict.problem().getTitle()).isNotBlank();
-            assertThat(conflict.problem().getDetail()).isNotBlank();
-            assertThat(conflict.errorCode()).isIn("OPTIMISTIC_LOCK_CONFLICT", "EVENT_CAPACITY_EXCEEDED");
-        }
+        ReservationCallResult duplicate = conflicts.getFirst();
+        assertThat(duplicate.contentType()).isNotNull();
+        assertThat(MediaType.APPLICATION_PROBLEM_JSON.isCompatibleWith(duplicate.contentType()))
+                .isTrue();
+        assertThat(duplicate.problem()).isNotNull();
+        assertThat(duplicate.problem().getStatus()).isEqualTo(409);
+        assertThat(duplicate.problem().getType()).isEqualTo(URI.create("urn:overbooking:duplicate-reservation"));
+        assertThat(duplicate.errorCode()).isEqualTo("DUPLICATE_RESERVATION");
 
         EventDetailResponse detail = getEventDetail(1L);
-        assertThat(detail.reservedCount()).isEqualTo((int) confirmedCount);
-        assertThat(detail.reservedCount()).isLessThanOrEqualTo(6);
-        assertThat(detail.actualReservationCount()).isEqualTo(detail.reservedCount());
-        assertThat(detail.overbooked()).isFalse();
-        assertThat(detail.countConsistent()).isTrue();
+        assertThat(detail.reservedCount()).isEqualTo(1);
+        assertThat(detail.duplicateGuestCount()).isZero();
     }
 
     @Test
-    void tenConcurrentClientsWithRetryOnLockConflictFillExactlySixAndRejectFour() throws Exception {
-        int clientCount = 10;
-        int maxRetries = 15;
-        CountDownLatch ready = new CountDownLatch(clientCount);
-        CountDownLatch start = new CountDownLatch(1);
-
-        List<ReservationCallResult> results = new ArrayList<>();
-        try (ExecutorService pool = Executors.newFixedThreadPool(clientCount)) {
-            List<Future<ReservationCallResult>> futures = new ArrayList<>();
-            for (int i = 0; i < clientCount; i++) {
-                String guestName = "RetryGuest-" + i;
-                futures.add(pool.submit(() -> {
-                    ready.countDown();
-                    start.await(5, TimeUnit.SECONDS);
-                    ReservationCallResult last = null;
-                    for (int attempt = 0; attempt <= maxRetries; attempt++) {
-                        last = postReservation(1L, guestName);
-                        if (last.status() == 201) {
-                            return last;
-                        }
-                        if (last.status() == 409 && "OPTIMISTIC_LOCK_CONFLICT".equals(last.errorCode())) {
-                            continue;
-                        }
-                        return last;
-                    }
-                    return last;
-                }));
-            }
-
-            assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
-            start.countDown();
-
-            for (Future<ReservationCallResult> future : futures) {
-                results.add(future.get(15, TimeUnit.SECONDS));
-            }
+    void standardRejectedAtBaseCapacityWhilePremiumUsesOverbookingBuffer() {
+        for (int i = 1; i <= 100; i++) {
+            ReservationCallResult result = postReservation(1L, "StdGuest-" + i, ApplicantTier.STANDARD);
+            assertThat(result.status()).isEqualTo(201);
         }
 
-        long confirmedCount = results.stream().filter(r -> r.status() == 201).count();
-        long capacityExceeded409Count = results.stream()
-                .filter(r -> r.status() == 409 && "EVENT_CAPACITY_EXCEEDED".equals(r.errorCode()))
-                .count();
+        ReservationCallResult rejectedStandard = postReservation(1L, "StdGuest-101", ApplicantTier.STANDARD);
+        assertThat(rejectedStandard.status()).isEqualTo(409);
+        assertThat(MediaType.APPLICATION_PROBLEM_JSON.isCompatibleWith(rejectedStandard.contentType()))
+                .isTrue();
+        assertThat(rejectedStandard.errorCode()).isEqualTo("EVENT_CAPACITY_EXCEEDED");
 
-        assertThat(confirmedCount).isEqualTo(6L);
-        assertThat(capacityExceeded409Count).isEqualTo(4L);
+        for (int i = 1; i <= 10; i++) {
+            ReservationCallResult premiumResult = postReservation(1L, "VipGuest-" + i, ApplicantTier.PREMIUM);
+            assertThat(premiumResult.status()).isEqualTo(201);
+            assertThat(premiumResult.reservation()).isNotNull();
+            assertThat(premiumResult.reservation().tier()).isEqualTo(ApplicantTier.PREMIUM);
+        }
+
+        ReservationCallResult rejectedPremium = postReservation(1L, "VipGuest-11", ApplicantTier.PREMIUM);
+        assertThat(rejectedPremium.status()).isEqualTo(409);
+        assertThat(MediaType.APPLICATION_PROBLEM_JSON.isCompatibleWith(rejectedPremium.contentType()))
+                .isTrue();
+        assertThat(rejectedPremium.errorCode()).isEqualTo("EVENT_CAPACITY_EXCEEDED");
 
         EventDetailResponse detail = getEventDetail(1L);
-        assertThat(detail.reservedCount()).isEqualTo(6);
-        assertThat(detail.actualReservationCount()).isEqualTo(6);
-        assertThat(detail.version()).isEqualTo(6L);
+        assertThat(detail.reservedCount()).isEqualTo(110);
+        assertThat(detail.standardConfirmedCount()).isEqualTo(100);
+        assertThat(detail.premiumConfirmedCount()).isEqualTo(10);
+        assertThat(detail.bufferViolationsCount()).isZero();
         assertThat(detail.overbooked()).isFalse();
         assertThat(detail.countConsistent()).isTrue();
     }
@@ -166,9 +172,11 @@ class ConcurrencyTest {
                 restClient.get().uri("/api/events").retrieve().body(EventSummaryResponse[].class);
         assertThat(events).isNotNull().hasSize(1);
         assertThat(events[0].id()).isEqualTo(1L);
-        assertThat(events[0].maxAllowed()).isEqualTo(6);
+        assertThat(events[0].capacity()).isEqualTo(100);
+        assertThat(events[0].overbookingLimit()).isEqualTo(10);
+        assertThat(events[0].maxAllowed()).isEqualTo(110);
 
-        ReservationCallResult invalidResult = postReservation(1L, "   ");
+        ReservationCallResult invalidResult = postReservation(1L, "   ", ApplicantTier.STANDARD);
         assertThat(invalidResult.status()).isEqualTo(400);
         assertThat(invalidResult.contentType()).isNotNull();
         assertThat(MediaType.APPLICATION_PROBLEM_JSON.isCompatibleWith(invalidResult.contentType()))
@@ -178,7 +186,7 @@ class ConcurrencyTest {
         assertThat(invalidResult.problem().getType()).isEqualTo(URI.create("urn:overbooking:validation-error"));
         assertThat(invalidResult.errorCode()).isEqualTo("VALIDATION_ERROR");
 
-        ReservationCallResult missingEventReservation = postReservation(9999L, "GhostGuest");
+        ReservationCallResult missingEventReservation = postReservation(9999L, "GhostGuest", ApplicantTier.STANDARD);
         assertThat(missingEventReservation.status()).isEqualTo(404);
         assertThat(missingEventReservation.contentType()).isNotNull();
         assertThat(MediaType.APPLICATION_PROBLEM_JSON.isCompatibleWith(missingEventReservation.contentType()))
@@ -207,12 +215,12 @@ class ConcurrencyTest {
         assertThat(properties.get("errorCode")).isEqualTo("EVENT_NOT_FOUND");
     }
 
-    private ReservationCallResult postReservation(long eventId, String guestName) {
+    private ReservationCallResult postReservation(long eventId, String guestName, ApplicantTier tier) {
         return restClient
                 .post()
                 .uri("/api/events/{eventId}/reservations", eventId)
                 .contentType(MediaType.APPLICATION_JSON)
-                .body(new CreateReservationRequest(guestName))
+                .body(new CreateReservationRequest(guestName, tier))
                 .exchange((req, res) -> {
                     int status = res.getStatusCode().value();
                     MediaType contentType = res.getHeaders().getContentType();
