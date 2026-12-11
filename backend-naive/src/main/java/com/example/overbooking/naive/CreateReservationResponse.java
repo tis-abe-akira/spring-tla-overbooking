@@ -6,6 +6,10 @@ public record CreateReservationResponse(
         long id,
         long eventId,
         String guestName,
+        ApplicantTier tier,
         Instant createdAt,
         int reservedCount,
-        long version) {}
+        long version,
+        int overtakenCount,
+        int casRetries,
+        double queueWaitMs) {}
