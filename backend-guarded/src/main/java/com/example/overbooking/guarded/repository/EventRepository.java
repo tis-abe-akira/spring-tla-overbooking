@@ -53,6 +53,21 @@ public class EventRepository {
                 .update();
     }
 
+    public int decrementReservedCountIfVersionMatches(long eventId, long expectedVersion) {
+        return jdbcClient
+                .sql("""
+                        UPDATE events
+                        SET reserved_count = reserved_count - 1,
+                            version = version + 1
+                        WHERE id = :id
+                          AND version = :expectedVersion
+                          AND reserved_count > 0
+                        """)
+                .param("id", eventId)
+                .param("expectedVersion", expectedVersion)
+                .update();
+    }
+
     public int reset(long eventId) {
         return jdbcClient.sql("""
                         UPDATE events

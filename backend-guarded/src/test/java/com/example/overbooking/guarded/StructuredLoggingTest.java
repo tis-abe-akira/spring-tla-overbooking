@@ -8,6 +8,7 @@ import ch.qos.logback.classic.Logger;
 import com.example.overbooking.guarded.controller.CreateReservationRequest;
 import com.example.overbooking.guarded.controller.EventDetailResponse;
 import com.example.overbooking.guarded.controller.RequestTraceFilter;
+import com.example.overbooking.guarded.controller.ReservationResponse;
 import com.example.overbooking.guarded.controller.SimulationRequest;
 import com.example.overbooking.guarded.controller.SimulationResultResponse;
 import com.example.overbooking.guarded.domain.AdmissionReason;
@@ -242,6 +243,9 @@ class StructuredLoggingTest {
                                     .equals(eventName)
                             || OverbookingLogEvent.COMMIT_DECISION_TRACE
                                     .eventName()
+                                    .equals(eventName)
+                            || OverbookingLogEvent.CANCEL_DECISION_TRACE
+                                    .eventName()
                                     .equals(eventName);
                 })
                 .toList();
@@ -255,6 +259,84 @@ class StructuredLoggingTest {
                 .hasSize(1);
         assertThat(findLogs(output, OverbookingLogEvent.SIMULATION_COMPLETED.eventName(), "trace-prod-burst"))
                 .hasSize(1);
+    }
+
+    @Test
+    void cancellationEmitsProductionAndDebugDecisionTracesWithoutDiagnosticLeakAtInfo(CapturedOutput output) {
+        ReservationResponse created = restClient
+                .post()
+                .uri("/api/events/{eventId}/reservations", 1L)
+                .header(RequestTraceFilter.HEADER_REQUEST_ID, "trace-cancel-create")
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(new CreateReservationRequest("CancelTraceGuest", ApplicantTier.STANDARD))
+                .retrieve()
+                .body(ReservationResponse.class);
+        assertThat(created).isNotNull();
+
+        HttpCallOutcome cancelOk = postCancel(1L, created.id(), "trace-cancel-info-ok");
+        assertThat(cancelOk.status()).isEqualTo(200);
+        List<JsonNode> cancelledLogs =
+                findLogs(output, OverbookingLogEvent.RESERVATION_CANCELLED.eventName(), "trace-cancel-info-ok");
+        assertThat(cancelledLogs).hasSize(1);
+        assertSchemaCompliance(cancelledLogs.getFirst(), OverbookingLogEvent.RESERVATION_CANCELLED);
+        assertThat(cancelledLogs.getFirst().path("reservedCount").asInt()).isZero();
+        assertThat(cancelledLogs.getFirst().path("version").asLong()).isEqualTo(2L);
+        assertThat(findLogs(output, OverbookingLogEvent.CANCEL_DECISION_TRACE.eventName(), "trace-cancel-info-ok"))
+                .isEmpty();
+
+        HttpCallOutcome cancelAlready = postCancel(1L, created.id(), "trace-cancel-info-dup");
+        assertThat(cancelAlready.status()).isEqualTo(409);
+        List<JsonNode> rejectedLogs =
+                findLogs(output, OverbookingLogEvent.RESERVATION_CANCEL_REJECTED.eventName(), "trace-cancel-info-dup");
+        assertThat(rejectedLogs).hasSize(1);
+        assertSchemaCompliance(rejectedLogs.getFirst(), OverbookingLogEvent.RESERVATION_CANCEL_REJECTED);
+        assertThat(rejectedLogs.getFirst().path("errorCode").asString()).isEqualTo("RESERVATION_ALREADY_CANCELLED");
+
+        Logger packageLogger = (Logger) LoggerFactory.getLogger("com.example.overbooking.guarded");
+        Level previousLevel = packageLogger.getLevel();
+        packageLogger.setLevel(Level.DEBUG);
+        try {
+            ReservationResponse rebooked = restClient
+                    .post()
+                    .uri("/api/events/{eventId}/reservations", 1L)
+                    .header(RequestTraceFilter.HEADER_REQUEST_ID, "trace-cancel-debug-rebook")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(new CreateReservationRequest("CancelTraceGuest", ApplicantTier.STANDARD))
+                    .retrieve()
+                    .body(ReservationResponse.class);
+            assertThat(rebooked).isNotNull();
+            assertThat(postCancel(1L, rebooked.id(), "trace-cancel-debug-ok").status())
+                    .isEqualTo(200);
+            assertThat(postCancel(1L, rebooked.id(), "trace-cancel-debug-already")
+                            .status())
+                    .isEqualTo(409);
+            assertThat(postCancel(1L, 999999L, "trace-cancel-debug-notfound").status())
+                    .isEqualTo(404);
+        } finally {
+            packageLogger.setLevel(previousLevel);
+        }
+
+        List<JsonNode> okTraces =
+                findLogs(output, OverbookingLogEvent.CANCEL_DECISION_TRACE.eventName(), "trace-cancel-debug-ok");
+        assertThat(okTraces).hasSize(1);
+        assertSchemaCompliance(okTraces.getFirst(), OverbookingLogEvent.CANCEL_DECISION_TRACE);
+        assertThat(okTraces.getFirst().path("outcome").asString()).isEqualTo("CANCELLED");
+        assertThat(okTraces.getFirst().path("reservedCountBefore").asInt()).isEqualTo(1);
+        assertThat(okTraces.getFirst().path("reservedCountAfter").asInt()).isZero();
+        assertThat(okTraces.getFirst().path("versionAfter").asLong())
+                .isEqualTo(okTraces.getFirst().path("versionBefore").asLong() + 1L);
+
+        List<JsonNode> alreadyTraces =
+                findLogs(output, OverbookingLogEvent.CANCEL_DECISION_TRACE.eventName(), "trace-cancel-debug-already");
+        assertThat(alreadyTraces).hasSize(1);
+        assertThat(alreadyTraces.getFirst().path("outcome").asString()).isEqualTo("ALREADY_CANCELLED");
+        assertThat(alreadyTraces.getFirst().path("errorCode").asString()).isEqualTo("RESERVATION_ALREADY_CANCELLED");
+
+        List<JsonNode> notFoundTraces =
+                findLogs(output, OverbookingLogEvent.CANCEL_DECISION_TRACE.eventName(), "trace-cancel-debug-notfound");
+        assertThat(notFoundTraces).hasSize(1);
+        assertThat(notFoundTraces.getFirst().path("outcome").asString()).isEqualTo("NOT_FOUND");
+        assertThat(notFoundTraces.getFirst().path("errorCode").asString()).isEqualTo("RESERVATION_NOT_FOUND");
     }
 
     @Test
@@ -440,6 +522,17 @@ class StructuredLoggingTest {
                         AdmissionReason.STANDARD_NO_PREMIUM_WAITING,
                         AdmissionReason.STANDARD_OVERTAKE_LIMIT_REACHED,
                         AdmissionReason.PREMIUM_OVERTAKE);
+    }
+
+    private HttpCallOutcome postCancel(long eventId, long reservationId, String requestId) {
+        RestClient.RequestHeadersSpec<?> request = restClient
+                .post()
+                .uri("/api/events/{eventId}/reservations/{reservationId}/cancel", eventId, reservationId);
+        if (requestId != null) {
+            request = request.header(RequestTraceFilter.HEADER_REQUEST_ID, requestId);
+        }
+        return request.exchange((req, res) -> new HttpCallOutcome(
+                res.getStatusCode().value(), res.getHeaders().getFirst(RequestTraceFilter.HEADER_REQUEST_ID)));
     }
 
     private HttpCallOutcome postReservation(long eventId, String guestName, ApplicantTier tier, String requestId) {

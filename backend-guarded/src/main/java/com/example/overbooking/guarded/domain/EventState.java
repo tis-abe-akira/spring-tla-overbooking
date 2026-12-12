@@ -20,4 +20,8 @@ public record EventState(long id, String name, int capacity, int overbookingLimi
     public EventState withIncrementedReservation() {
         return new EventState(id, name, capacity, overbookingLimit, reservedCount + 1, version + 1);
     }
+
+    public EventState withDecrementedReservation() {
+        return new EventState(id, name, capacity, overbookingLimit, reservedCount - 1, version + 1);
+    }
 }

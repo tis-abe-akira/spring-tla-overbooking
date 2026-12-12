@@ -35,10 +35,24 @@ public final class OverbookingPolicy {
         return new ReservationDecision.Confirmed(currentState.withIncrementedReservation(), normalizedGuest, tier);
     }
 
+    public static CancelDecision evaluateCancel(
+            EventState currentState, long expectedVersion, ReservationRecord reservation) {
+        if (reservation.status() == ReservationStatus.CANCELLED) {
+            return new CancelDecision.AlreadyCancelled(reservation.id());
+        }
+        if (currentState.version() != expectedVersion || currentState.reservedCount() <= 0) {
+            return new CancelDecision.Conflict(expectedVersion, currentState.version());
+        }
+        return new CancelDecision.Cancelled(currentState.withDecrementedReservation(), reservation);
+    }
+
     public static int countDuplicateGuests(List<ReservationRecord> reservations) {
         Set<String> seen = new HashSet<>();
         int duplicates = 0;
         for (ReservationRecord reservation : reservations) {
+            if (reservation.status() != ReservationStatus.CONFIRMED) {
+                continue;
+            }
             if (!seen.add(normalizeGuestName(reservation.guestName()))) {
                 duplicates++;
             }
@@ -48,10 +62,15 @@ public final class OverbookingPolicy {
 
     public static int countBufferViolations(int capacity, List<ReservationRecord> reservations) {
         int violations = 0;
-        for (int i = capacity; i < reservations.size(); i++) {
-            if (reservations.get(i).tier() != ApplicantTier.PREMIUM) {
+        int activeIndex = 0;
+        for (ReservationRecord reservation : reservations) {
+            if (reservation.status() != ReservationStatus.CONFIRMED) {
+                continue;
+            }
+            if (activeIndex >= capacity && reservation.tier() != ApplicantTier.PREMIUM) {
                 violations++;
             }
+            activeIndex++;
         }
         return violations;
     }

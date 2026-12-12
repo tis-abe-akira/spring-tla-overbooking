@@ -103,6 +103,49 @@ public enum OverbookingLogEvent {
                     "reservedCountAfter",
                     "versionBefore",
                     "versionAfter",
+                    "errorCode")),
+    RESERVATION_CANCELLED(
+            "reservation_cancelled",
+            LogScope.PRODUCTION,
+            Level.INFO,
+            Set.of(
+                    "event",
+                    "eventId",
+                    "reservationId",
+                    "guestName",
+                    "tier",
+                    "outcome",
+                    "reservedCount",
+                    "version",
+                    "casRetries")),
+    RESERVATION_CANCEL_REJECTED(
+            "reservation_cancel_rejected",
+            LogScope.PRODUCTION,
+            Level.WARN,
+            Set.of(
+                    "event",
+                    "eventId",
+                    "reservationId",
+                    "outcome",
+                    "errorCode",
+                    "messageKey",
+                    "httpStatus",
+                    "casRetries")),
+    CANCEL_DECISION_TRACE(
+            "cancel_decision_trace",
+            LogScope.DIAGNOSTIC_DEBUG,
+            Level.DEBUG,
+            Set.of(
+                    "event",
+                    "eventId",
+                    "reservationId",
+                    "guestName",
+                    "tier",
+                    "outcome",
+                    "reservedCountBefore",
+                    "reservedCountAfter",
+                    "versionBefore",
+                    "versionAfter",
                     "errorCode"));
 
     private final String eventName;

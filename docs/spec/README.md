@@ -1,4 +1,4 @@
-<!-- spec-meta: watches="spec/README.md,mise.toml,scripts/spec-tool.mjs,scripts/verify-log-trace.mjs" snapshot-hash="9a5a6dab9035" -->
+<!-- spec-meta: watches="spec/README.md,mise.toml,scripts/spec-tool.mjs,scripts/verify-log-trace.mjs" snapshot-hash="322260e55132" -->
 # オーバーブッキングポリシー業務仕様書（合意用の読み物版）
 
 このディレクトリは、TLA+ のモデルや Java / TypeScript のコードを読まなくても、業務ルールと画面の挙動を確認して合意できるようにまとめた仕様書です。内容はリポジトリの TLA+ 仕様、バックエンドの実装、フロントエンドの画面から機械的に抽出した事実に基づいています。
@@ -16,14 +16,14 @@
 | 文書 | 内容 | 主な読者 |
 |---|---|---|
 | [data-model.md](data-model.md) | 業務用語集、ER 図、状態遷移、エラーカタログ、ログ方針 | 業務担当、PdM |
-| [UC-01_reservation-and-priority.md](UC-01_reservation-and-priority.md) | 予約受付、ランク別の予備枠、優先待機、重複防止のユースケース仕様 | 業務担当、PdM、開発者 |
+| [UC-01_reservation-and-priority.md](UC-01_reservation-and-priority.md) | 予約受付、キャンセルと再予約、ランク別の予備枠、優先待機、重複防止のユースケース仕様 | 業務担当、PdM、開発者 |
 | [UI-01_screen-spec-and-manual.md](UI-01_screen-spec-and-manual.md) | 画面仕様と操作マニュアル | 業務担当、PdM、運用担当 |
 
 ## 仕様の確からしさの根拠
 
 この仕様書の各ルールは、次の三つの方法で機械的に確かめられています。
 
-- **モデル検査（TLA+）。** 小さな規模（正式枠 2、予備枠 1、5 人）で、起こりうる全ての順序を網羅して安全性と無飢餓を確認しています。
+- **モデル検査（TLA+）。** 小さな規模（正式枠 2、予備枠 1、5 人、並行キャンセル 2 系統）で、起こりうる全ての順序を網羅して安全性と無飢餓を確認しています。
 - **自動テストとミューテーションテスト。** 実際の規模（正式枠 100、予備枠 10、200 件同時）の動作を確かめています。
 - **ログの事後検査。** 実際に動かしたときの判断ログを、モデルのルールと突き合わせて検査します（`mise run logs:verify`）。
 

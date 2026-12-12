@@ -1,5 +1,6 @@
 package com.example.overbooking.guarded.controller;
 
+import com.example.overbooking.guarded.service.CancelConfirmation;
 import com.example.overbooking.guarded.service.EventReservationService;
 import com.example.overbooking.guarded.service.ReservationConfirmation;
 import com.example.overbooking.guarded.service.SimulationResult;
@@ -40,6 +41,12 @@ public class EventController {
             @PathVariable long eventId, @Valid @RequestBody CreateReservationRequest request) {
         ReservationConfirmation confirmation = service.reserve(eventId, request.guestName(), request.resolvedTier());
         return ResponseEntity.status(HttpStatus.CREATED).body(ReservationResponse.from(confirmation));
+    }
+
+    @PostMapping("/{eventId}/reservations/{reservationId}/cancel")
+    public CancelReservationResponse cancelReservation(@PathVariable long eventId, @PathVariable long reservationId) {
+        CancelConfirmation confirmation = service.cancel(eventId, reservationId);
+        return CancelReservationResponse.from(confirmation);
     }
 
     @PostMapping("/{eventId}/reset")

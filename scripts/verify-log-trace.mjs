@@ -51,6 +51,21 @@ export const LOG_EVENTS = {
     levels: ['DEBUG'],
     required: ['event', 'eventId', 'guestName', 'tier', 'outcome', 'slotZone', 'capacity', 'overbookingLimit', 'tierLimit', 'reservedCountBefore', 'reservedCountAfter', 'versionBefore', 'versionAfter', 'errorCode'],
   },
+  reservation_cancelled: {
+    scope: 'PRODUCTION',
+    levels: ['INFO'],
+    required: ['event', 'eventId', 'reservationId', 'guestName', 'tier', 'outcome', 'reservedCount', 'version', 'casRetries'],
+  },
+  reservation_cancel_rejected: {
+    scope: 'PRODUCTION',
+    levels: ['INFO', 'WARN'],
+    required: ['event', 'eventId', 'reservationId', 'outcome', 'errorCode', 'messageKey', 'httpStatus', 'casRetries'],
+  },
+  cancel_decision_trace: {
+    scope: 'DIAGNOSTIC_DEBUG',
+    levels: ['DEBUG'],
+    required: ['event', 'eventId', 'reservationId', 'guestName', 'tier', 'outcome', 'reservedCountBefore', 'reservedCountAfter', 'versionBefore', 'versionAfter', 'errorCode'],
+  },
 }
 
 const ADMISSION_REASONS = [
@@ -61,6 +76,7 @@ const ADMISSION_REASONS = [
   'STANDARD_AHEAD_OF_BLOCKING_STANDARD',
 ]
 const COMMIT_OUTCOMES = ['CONFIRMED', 'FULL', 'DUPLICATE', 'CAS_CONFLICT']
+const CANCEL_OUTCOMES = ['CANCELLED', 'ALREADY_CANCELLED', 'NOT_FOUND', 'CAS_CONFLICT']
 
 function round2(value) {
   return Math.round(value * 100) / 100
@@ -193,6 +209,46 @@ function checkCommit(rec, fail) {
   }
 }
 
+function checkCancel(rec, fail) {
+  const { outcome, reservedCountBefore, reservedCountAfter, versionBefore, versionAfter, errorCode } = rec
+
+  if (!CANCEL_OUTCOMES.includes(outcome)) {
+    fail('UNKNOWN_CANCEL_OUTCOME', `unknown cancel outcome "${outcome}"`)
+    return
+  }
+  const unchanged = reservedCountAfter === reservedCountBefore && versionAfter === versionBefore
+
+  switch (outcome) {
+    case 'CANCELLED':
+      if (!(reservedCountBefore > 0)) {
+        fail('CANCEL_UNDERFLOW', `CANCELLED with reservedCountBefore(${reservedCountBefore}) <= 0`)
+      }
+      if (reservedCountAfter !== reservedCountBefore - 1 || versionAfter !== versionBefore + 1) {
+        fail('CAS_TRANSITION', `CANCELLED must decrement count by 1 and increment version by 1: count ${reservedCountBefore}->${reservedCountAfter}, version ${versionBefore}->${versionAfter}`)
+      }
+      if (errorCode !== 'NONE') fail('ERROR_CODE_MISMATCH', `CANCELLED must carry errorCode NONE, got ${errorCode}`)
+      break
+    case 'ALREADY_CANCELLED':
+      if (!unchanged) fail('CAS_TRANSITION', 'ALREADY_CANCELLED must not change count or version')
+      if (errorCode !== 'RESERVATION_ALREADY_CANCELLED') {
+        fail('ERROR_CODE_MISMATCH', `ALREADY_CANCELLED must carry RESERVATION_ALREADY_CANCELLED, got ${errorCode}`)
+      }
+      break
+    case 'NOT_FOUND':
+      if (!unchanged) fail('CAS_TRANSITION', 'NOT_FOUND must not change count or version')
+      if (errorCode !== 'RESERVATION_NOT_FOUND') {
+        fail('ERROR_CODE_MISMATCH', `NOT_FOUND must carry RESERVATION_NOT_FOUND, got ${errorCode}`)
+      }
+      break
+    case 'CAS_CONFLICT':
+      if (!unchanged) fail('CAS_TRANSITION', 'CAS_CONFLICT must not change count or version')
+      if (errorCode !== 'NONE') fail('ERROR_CODE_MISMATCH', `CAS_CONFLICT must carry NONE, got ${errorCode}`)
+      break
+    default:
+      break
+  }
+}
+
 /**
  * Verifies log lines against the schema and the TLA+ derived invariants.
  * @param {string[]} lines raw console/NDJSON lines
@@ -203,12 +259,13 @@ export function verifyLogLines(lines, options = {}) {
   const eventCounts = {}
   const admissionReasons = Object.fromEntries(ADMISSION_REASONS.map((r) => [r, 0]))
   const commitOutcomes = Object.fromEntries(COMMIT_OUTCOMES.map((o) => [o, 0]))
+  const cancelOutcomes = Object.fromEntries(CANCEL_OUTCOMES.map((o) => [o, 0]))
   const slotZones = { BASE_CAPACITY: 0, PREMIUM_BUFFER: 0 }
   const waitByTier = { PREMIUM: [], STANDARD: [] }
   const errorCodes = {}
   const simulations = []
-  const confirmedGuests = new Map() // key: eventId|requestId -> Set(guest)
-  const confirmedCounts = new Map() // key: eventId|segment -> Set(reservedCountAfter)
+  const confirmedGuests = new Map() // key: eventId|segment -> Set(active guest)
+  const mutatedVersions = new Map() // key: eventId|segment -> Set(versionAfter)
   const perRequest = new Map() // requestId -> {CONFIRMED, FULL, DUPLICATE, CAS_CONFLICT}
   const segment = new Map() // eventId -> reset segment number
   let totalLines = 0
@@ -253,6 +310,7 @@ export function verifyLogLines(lines, options = {}) {
         break
       case 'problem_detail_returned':
       case 'reservation_rejected':
+      case 'reservation_cancel_rejected':
         errorCodes[rec.errorCode] = (errorCodes[rec.errorCode] ?? 0) + 1
         break
       case 'simulation_completed':
@@ -273,20 +331,37 @@ export function verifyLogLines(lines, options = {}) {
         perRequest.set(rec.requestId ?? '', bucket)
         if (rec.outcome === 'CONFIRMED') {
           if (slotZones[rec.slotZone] !== undefined) slotZones[rec.slotZone] += 1
-          const guests = confirmedGuests.get(requestKey) ?? new Set()
+          const segmentKey = `${rec.eventId}|${segment.get(rec.eventId) ?? 0}`
+          const guests = confirmedGuests.get(segmentKey) ?? new Set()
           if (guests.has(rec.guestName)) {
-            fail('NO_DUPLICATE_GUEST', `guest "${rec.guestName}" was confirmed twice within the same burst (${requestKey})`)
+            fail('NO_DUPLICATE_GUEST', `guest "${rec.guestName}" was confirmed twice without cancellation (${segmentKey})`)
           }
           guests.add(rec.guestName)
-          confirmedGuests.set(requestKey, guests)
+          confirmedGuests.set(segmentKey, guests)
 
-          const countKey = `${rec.eventId}|${segment.get(rec.eventId) ?? 0}`
-          const counts = confirmedCounts.get(countKey) ?? new Set()
-          if (counts.has(rec.reservedCountAfter)) {
-            fail('CAS_LINEARIZABILITY', `two confirmed commits claimed the same slot reservedCountAfter=${rec.reservedCountAfter}`)
+          const versions = mutatedVersions.get(segmentKey) ?? new Set()
+          if (versions.has(rec.versionAfter)) {
+            fail('CAS_LINEARIZABILITY', `two mutating commits claimed the same versionAfter=${rec.versionAfter}`)
           }
-          counts.add(rec.reservedCountAfter)
-          confirmedCounts.set(countKey, counts)
+          versions.add(rec.versionAfter)
+          mutatedVersions.set(segmentKey, versions)
+        }
+        break
+      }
+      case 'cancel_decision_trace': {
+        checkCancel(rec, fail)
+        if (CANCEL_OUTCOMES.includes(rec.outcome)) cancelOutcomes[rec.outcome] += 1
+        if (rec.outcome === 'CANCELLED') {
+          const segmentKey = `${rec.eventId}|${segment.get(rec.eventId) ?? 0}`
+          const guests = confirmedGuests.get(segmentKey)
+          if (guests !== undefined) guests.delete(rec.guestName)
+
+          const versions = mutatedVersions.get(segmentKey) ?? new Set()
+          if (versions.has(rec.versionAfter)) {
+            fail('CAS_LINEARIZABILITY', `two mutating commits claimed the same versionAfter=${rec.versionAfter}`)
+          }
+          versions.add(rec.versionAfter)
+          mutatedVersions.set(segmentKey, versions)
         }
         break
       }
@@ -295,7 +370,7 @@ export function verifyLogLines(lines, options = {}) {
     }
   })
 
-  const hasDebug = (eventCounts.admission_decision_trace ?? 0) + (eventCounts.commit_decision_trace ?? 0) > 0
+  const hasDebug = (eventCounts.admission_decision_trace ?? 0) + (eventCounts.commit_decision_trace ?? 0) + (eventCounts.cancel_decision_trace ?? 0) > 0
 
   // Cross-check each simulation_completed against the DEBUG commit traces of the same request.
   const crossChecks = []
@@ -331,6 +406,7 @@ export function verifyLogLines(lines, options = {}) {
 
   const admissionTotal = eventCounts.admission_decision_trace ?? 0
   const commitTotal = eventCounts.commit_decision_trace ?? 0
+  const cancelTotal = eventCounts.cancel_decision_trace ?? 0
   const protectedStandards = admissionReasons.STANDARD_OVERTAKE_LIMIT_REACHED + admissionReasons.STANDARD_AHEAD_OF_BLOCKING_STANDARD
   const casConflictRatePercent = commitTotal === 0 ? 0 : round2((commitOutcomes.CAS_CONFLICT / commitTotal) * 100)
   const avgWait = { PREMIUM: average(waitByTier.PREMIUM), STANDARD: average(waitByTier.STANDARD) }
@@ -343,6 +419,9 @@ export function verifyLogLines(lines, options = {}) {
     insights.push(`PREMIUM が STANDARD を追い越して先に入った入場は ${admissionReasons.PREMIUM_OVERTAKE} 件、先頭取得は ${admissionReasons.PREMIUM_AT_HEAD} 件でした。`)
     insights.push(`入場待機の平均は PREMIUM ${avgWait.PREMIUM}ms、STANDARD ${avgWait.STANDARD}ms でした。`)
     insights.push(`確定の枠内訳は正式枠 ${slotZones.BASE_CAPACITY} 件、PREMIUM 予備枠 ${slotZones.PREMIUM_BUFFER} 件で、STANDARD の予備枠侵入は 0 件です。`)
+    if (cancelTotal > 0) {
+      insights.push(`キャンセル判断は ${cancelTotal} 件記録され、確定 ${cancelOutcomes.CANCELLED} 件・既キャンセル拒否 ${cancelOutcomes.ALREADY_CANCELLED} 件・未存在 ${cancelOutcomes.NOT_FOUND} 件でした。`)
+    }
   } else {
     insights.push('DEBUG 診断ログが無いため、判断スナップショットに基づく洞察は算出できません。')
   }
@@ -372,6 +451,8 @@ export function verifyLogLines(lines, options = {}) {
       protectedStandards,
       commitTotal,
       commitOutcomes,
+      cancelTotal,
+      cancelOutcomes,
       slotZones,
       casConflictRatePercent,
       errorCodes,

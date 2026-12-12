@@ -83,6 +83,55 @@ public class EventReservationService {
         };
     }
 
+    public CancelConfirmation cancel(long eventId, long reservationId) {
+        int casRetries = 0;
+        while (true) {
+            ReservationCommitter.CancelAttempt attempt;
+            try {
+                attempt = reservationCommitter.tryCancel(eventId, reservationId);
+            } catch (DomainException ex) {
+                logReservationCancelRejected(eventId, reservationId, ex, casRetries);
+                throw ex;
+            }
+
+            switch (attempt) {
+                case ReservationCommitter.CancelAttempt.Cancelled cancelled -> {
+                    ReservationRecord record = cancelled.reservation();
+                    log.atInfo()
+                            .addKeyValue("event", OverbookingLogEvent.RESERVATION_CANCELLED.eventName())
+                            .addKeyValue("eventId", eventId)
+                            .addKeyValue("reservationId", record.id())
+                            .addKeyValue("guestName", record.guestName())
+                            .addKeyValue("tier", record.tier().name())
+                            .addKeyValue("outcome", "CANCELLED")
+                            .addKeyValue("reservedCount", cancelled.reservedCount())
+                            .addKeyValue("version", cancelled.version())
+                            .addKeyValue("casRetries", casRetries)
+                            .log("Reservation cancelled");
+                    return new CancelConfirmation(
+                            record.id(),
+                            record.eventId(),
+                            record.guestName(),
+                            record.tier(),
+                            record.status(),
+                            record.createdAt(),
+                            record.cancelledAt(),
+                            cancelled.reservedCount(),
+                            cancelled.version(),
+                            casRetries);
+                }
+                case ReservationCommitter.CancelAttempt.CasConflict conflict -> {
+                    casRetries++;
+                    if (casRetries > maxCasRetries) {
+                        DomainException ex = new OptimisticLockConflictException(eventId, conflict.expectedVersion());
+                        logReservationCancelRejected(eventId, reservationId, ex, casRetries);
+                        throw ex;
+                    }
+                }
+            }
+        }
+    }
+
     public SimulationResult simulateBurst(long eventId, SimulationSpec spec) {
         if (spec.resetBeforeRun()) {
             resetEvent(eventId);
@@ -447,12 +496,35 @@ public class EventReservationService {
         }
     }
 
+    private void logReservationCancelRejected(long eventId, long reservationId, DomainException ex, int casRetries) {
+        log.atLevel(ex.getErrorCode().logLevel())
+                .addKeyValue("event", OverbookingLogEvent.RESERVATION_CANCEL_REJECTED.eventName())
+                .addKeyValue("eventId", eventId)
+                .addKeyValue("reservationId", reservationId)
+                .addKeyValue("outcome", classifyCancelException(ex))
+                .addKeyValue("errorCode", ex.getErrorCode().code())
+                .addKeyValue("messageKey", ex.getErrorCode().messageKey())
+                .addKeyValue("httpStatus", ex.getErrorCode().httpStatus().value())
+                .addKeyValue("casRetries", casRetries)
+                .log("Reservation cancellation rejected");
+    }
+
+    private static String classifyCancelException(DomainException ex) {
+        return switch (ex.getErrorCode()) {
+            case RESERVATION_ALREADY_CANCELLED -> "ALREADY_CANCELLED";
+            case RESERVATION_NOT_FOUND, EVENT_NOT_FOUND -> "NOT_FOUND";
+            case OPTIMISTIC_LOCK_CONFLICT -> "CONFLICT";
+            case DUPLICATE_RESERVATION, EVENT_CAPACITY_EXCEEDED, VALIDATION_ERROR -> "ERROR";
+        };
+    }
+
     private static SimulationAttemptOutcome classifyDomainException(DomainException ex) {
         return switch (ex.getErrorCode()) {
             case DUPLICATE_RESERVATION -> SimulationAttemptOutcome.DUPLICATE;
             case EVENT_CAPACITY_EXCEEDED -> SimulationAttemptOutcome.FULL;
             case OPTIMISTIC_LOCK_CONFLICT -> SimulationAttemptOutcome.CONFLICT;
-            case EVENT_NOT_FOUND, VALIDATION_ERROR -> SimulationAttemptOutcome.ERROR;
+            case EVENT_NOT_FOUND, VALIDATION_ERROR, RESERVATION_NOT_FOUND, RESERVATION_ALREADY_CANCELLED ->
+                SimulationAttemptOutcome.ERROR;
         };
     }
 

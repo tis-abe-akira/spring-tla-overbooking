@@ -34,6 +34,18 @@ public enum OverbookingErrorCode {
             HttpStatus.CONFLICT,
             URI.create("urn:overbooking:optimistic-lock-conflict"),
             "error.overbooking.optimistic_lock_conflict",
+            Level.WARN),
+    RESERVATION_NOT_FOUND(
+            "RESERVATION_NOT_FOUND",
+            HttpStatus.NOT_FOUND,
+            URI.create("urn:overbooking:reservation-not-found"),
+            "error.overbooking.reservation_not_found",
+            Level.WARN),
+    RESERVATION_ALREADY_CANCELLED(
+            "RESERVATION_ALREADY_CANCELLED",
+            HttpStatus.CONFLICT,
+            URI.create("urn:overbooking:reservation-already-cancelled"),
+            "error.overbooking.reservation_already_cancelled",
             Level.WARN);
 
     private final String code;

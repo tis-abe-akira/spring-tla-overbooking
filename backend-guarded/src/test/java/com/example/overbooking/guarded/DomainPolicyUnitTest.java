@@ -3,10 +3,12 @@ package com.example.overbooking.guarded;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.example.overbooking.guarded.domain.ApplicantTier;
+import com.example.overbooking.guarded.domain.CancelDecision;
 import com.example.overbooking.guarded.domain.EventState;
 import com.example.overbooking.guarded.domain.OverbookingPolicy;
 import com.example.overbooking.guarded.domain.ReservationDecision;
 import com.example.overbooking.guarded.domain.ReservationRecord;
+import com.example.overbooking.guarded.domain.ReservationStatus;
 import java.time.Instant;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -14,7 +16,7 @@ import org.junit.jupiter.api.Test;
 class DomainPolicyUnitTest {
 
     @Test
-    void eventStateComputesMaxAllowedTierLimitsOverbookingAndIncrement() {
+    void eventStateComputesMaxAllowedTierLimitsOverbookingIncrementAndDecrement() {
         EventState base = new EventState(1L, "Workshop", 100, 10, 99, 5L);
 
         assertThat(base.maxAllowed()).isEqualTo(110);
@@ -35,6 +37,10 @@ class DomainPolicyUnitTest {
         assertThat(incremented.overbookingLimit()).isEqualTo(10);
         assertThat(incremented.reservedCount()).isEqualTo(100);
         assertThat(incremented.version()).isEqualTo(6L);
+
+        EventState decremented = incremented.withDecrementedReservation();
+        assertThat(decremented.reservedCount()).isEqualTo(99);
+        assertThat(decremented.version()).isEqualTo(7L);
     }
 
     @Test
@@ -104,24 +110,58 @@ class DomainPolicyUnitTest {
     }
 
     @Test
+    void evaluateCancelChecksAlreadyCancelledThenVersionAndPositiveCount() {
+        Instant now = Instant.parse("2026-01-01T00:00:00Z");
+        EventState activeEvent = new EventState(1L, "Workshop", 2, 1, 2, 5L);
+        EventState emptyEvent = new EventState(1L, "Workshop", 2, 1, 0, 6L);
+        ReservationRecord confirmed =
+                new ReservationRecord(10L, 1L, "Alice", ApplicantTier.STANDARD, ReservationStatus.CONFIRMED, now, null);
+        ReservationRecord cancelled =
+                new ReservationRecord(11L, 1L, "Bob", ApplicantTier.STANDARD, ReservationStatus.CANCELLED, now, now);
+
+        assertThat(OverbookingPolicy.evaluateCancel(activeEvent, 5L, cancelled))
+                .isEqualTo(new CancelDecision.AlreadyCancelled(11L));
+
+        assertThat(OverbookingPolicy.evaluateCancel(activeEvent, 4L, confirmed))
+                .isEqualTo(new CancelDecision.Conflict(4L, 5L));
+
+        assertThat(OverbookingPolicy.evaluateCancel(emptyEvent, 6L, confirmed))
+                .isEqualTo(new CancelDecision.Conflict(6L, 6L));
+
+        assertThat(OverbookingPolicy.evaluateCancel(activeEvent, 5L, confirmed))
+                .isEqualTo(new CancelDecision.Cancelled(new EventState(1L, "Workshop", 2, 1, 1, 6L), confirmed));
+    }
+
+    @Test
     void countDuplicateGuestsAndBufferViolationsDetectInvariantBreaches() {
         Instant now = Instant.parse("2026-01-01T00:00:00Z");
         List<ReservationRecord> clean = List.of(
-                new ReservationRecord(1L, 1L, "Alice", ApplicantTier.STANDARD, now),
-                new ReservationRecord(2L, 1L, "Bob", ApplicantTier.STANDARD, now),
-                new ReservationRecord(3L, 1L, "Vip", ApplicantTier.PREMIUM, now));
+                new ReservationRecord(1L, 1L, "Alice", ApplicantTier.STANDARD, ReservationStatus.CONFIRMED, now, null),
+                new ReservationRecord(2L, 1L, "Bob", ApplicantTier.STANDARD, ReservationStatus.CONFIRMED, now, null),
+                new ReservationRecord(3L, 1L, "Vip", ApplicantTier.PREMIUM, ReservationStatus.CONFIRMED, now, null));
 
         assertThat(OverbookingPolicy.countDuplicateGuests(List.of())).isZero();
         assertThat(OverbookingPolicy.countDuplicateGuests(clean)).isZero();
         assertThat(OverbookingPolicy.countBufferViolations(2, clean)).isZero();
         assertThat(OverbookingPolicy.countBufferViolations(5, clean)).isZero();
 
+        List<ReservationRecord> withCancelledAndRebooked = List.of(
+                new ReservationRecord(1L, 1L, "Alice", ApplicantTier.STANDARD, ReservationStatus.CANCELLED, now, now),
+                new ReservationRecord(2L, 1L, "Bob", ApplicantTier.STANDARD, ReservationStatus.CONFIRMED, now, null),
+                new ReservationRecord(3L, 1L, "Alice", ApplicantTier.STANDARD, ReservationStatus.CONFIRMED, now, null),
+                new ReservationRecord(4L, 1L, "Vip", ApplicantTier.PREMIUM, ReservationStatus.CONFIRMED, now, null));
+        assertThat(OverbookingPolicy.countDuplicateGuests(withCancelledAndRebooked))
+                .isZero();
+        assertThat(OverbookingPolicy.countBufferViolations(2, withCancelledAndRebooked))
+                .isZero();
+
         List<ReservationRecord> violated = List.of(
-                new ReservationRecord(1L, 1L, "Alice", ApplicantTier.STANDARD, now),
-                new ReservationRecord(2L, 1L, " Alice ", ApplicantTier.STANDARD, now),
-                new ReservationRecord(3L, 1L, "Bob", ApplicantTier.STANDARD, now),
-                new ReservationRecord(4L, 1L, "Vip", ApplicantTier.PREMIUM, now),
-                new ReservationRecord(5L, 1L, "Carol", ApplicantTier.STANDARD, now));
+                new ReservationRecord(1L, 1L, "Alice", ApplicantTier.STANDARD, ReservationStatus.CONFIRMED, now, null),
+                new ReservationRecord(
+                        2L, 1L, " Alice ", ApplicantTier.STANDARD, ReservationStatus.CONFIRMED, now, null),
+                new ReservationRecord(3L, 1L, "Bob", ApplicantTier.STANDARD, ReservationStatus.CONFIRMED, now, null),
+                new ReservationRecord(4L, 1L, "Vip", ApplicantTier.PREMIUM, ReservationStatus.CONFIRMED, now, null),
+                new ReservationRecord(5L, 1L, "Carol", ApplicantTier.STANDARD, ReservationStatus.CONFIRMED, now, null));
 
         assertThat(OverbookingPolicy.countDuplicateGuests(violated)).isEqualTo(1);
         assertThat(OverbookingPolicy.countBufferViolations(2, violated)).isEqualTo(2);

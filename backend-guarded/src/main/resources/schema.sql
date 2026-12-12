@@ -12,7 +12,10 @@ CREATE TABLE IF NOT EXISTS reservations (
     event_id BIGINT NOT NULL,
     guest_name VARCHAR(255) NOT NULL,
     tier VARCHAR(16) NOT NULL,
+    status VARCHAR(16) NOT NULL DEFAULT 'CONFIRMED',
+    active_guest_name VARCHAR(255),
     created_at TIMESTAMP WITH TIME ZONE NOT NULL,
+    cancelled_at TIMESTAMP WITH TIME ZONE,
     CONSTRAINT fk_reservations_event FOREIGN KEY (event_id) REFERENCES events (id),
-    CONSTRAINT uq_reservations_event_guest UNIQUE (event_id, guest_name)
+    CONSTRAINT uq_reservations_event_active_guest UNIQUE (event_id, active_guest_name)
 );

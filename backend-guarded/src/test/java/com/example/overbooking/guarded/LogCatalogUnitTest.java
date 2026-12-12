@@ -38,7 +38,7 @@ class LogCatalogUnitTest {
                     .isInstanceOf(UnsupportedOperationException.class);
         }
 
-        assertThat(OverbookingLogEvent.values()).hasSize(7);
+        assertThat(OverbookingLogEvent.values()).hasSize(10);
         assertThat(observedScopes).containsExactlyInAnyOrder(LogScope.values());
     }
 
@@ -53,10 +53,19 @@ class LogCatalogUnitTest {
         assertThat(OverbookingLogEvent.COMMIT_DECISION_TRACE.defaultLevel()).isEqualTo(Level.DEBUG);
         assertThat(OverbookingLogEvent.COMMIT_DECISION_TRACE.requiredFields()).hasSize(14);
 
+        assertThat(OverbookingLogEvent.CANCEL_DECISION_TRACE.scope()).isEqualTo(LogScope.DIAGNOSTIC_DEBUG);
+        assertThat(OverbookingLogEvent.CANCEL_DECISION_TRACE.defaultLevel()).isEqualTo(Level.DEBUG);
+        assertThat(OverbookingLogEvent.CANCEL_DECISION_TRACE.requiredFields()).hasSize(11);
+
         assertThat(OverbookingLogEvent.RESERVATION_CONFIRMED.scope()).isEqualTo(LogScope.PRODUCTION);
         assertThat(OverbookingLogEvent.RESERVATION_CONFIRMED.defaultLevel()).isEqualTo(Level.INFO);
         assertThat(OverbookingLogEvent.RESERVATION_REJECTED.scope()).isEqualTo(LogScope.PRODUCTION);
         assertThat(OverbookingLogEvent.RESERVATION_REJECTED.defaultLevel()).isEqualTo(Level.WARN);
+        assertThat(OverbookingLogEvent.RESERVATION_CANCELLED.scope()).isEqualTo(LogScope.PRODUCTION);
+        assertThat(OverbookingLogEvent.RESERVATION_CANCELLED.defaultLevel()).isEqualTo(Level.INFO);
+        assertThat(OverbookingLogEvent.RESERVATION_CANCEL_REJECTED.scope()).isEqualTo(LogScope.PRODUCTION);
+        assertThat(OverbookingLogEvent.RESERVATION_CANCEL_REJECTED.defaultLevel())
+                .isEqualTo(Level.WARN);
         assertThat(OverbookingLogEvent.PROBLEM_DETAIL_RETURNED.scope()).isEqualTo(LogScope.PRODUCTION);
         assertThat(OverbookingLogEvent.PROBLEM_DETAIL_RETURNED.defaultLevel()).isEqualTo(Level.WARN);
         assertThat(OverbookingLogEvent.SIMULATION_COMPLETED.scope()).isEqualTo(LogScope.PRODUCTION);

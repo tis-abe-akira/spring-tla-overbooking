@@ -10,6 +10,8 @@ import com.example.overbooking.guarded.exception.EventCapacityExceededException;
 import com.example.overbooking.guarded.exception.EventNotFoundException;
 import com.example.overbooking.guarded.exception.OptimisticLockConflictException;
 import com.example.overbooking.guarded.exception.OverbookingErrorCode;
+import com.example.overbooking.guarded.exception.ReservationAlreadyCancelledException;
+import com.example.overbooking.guarded.exception.ReservationNotFoundException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.HashSet;
@@ -60,7 +62,7 @@ class ErrorCatalogUnitTest {
             }
         }
 
-        assertThat(OverbookingErrorCode.values()).hasSize(5);
+        assertThat(OverbookingErrorCode.values()).hasSize(7);
     }
 
     @Test
@@ -123,6 +125,16 @@ class ErrorCatalogUnitTest {
         assertThat(conflict.getMessage())
                 .isEqualTo("Concurrent update detected for event 3 at expected version 9. Retry the reservation.");
 
+        ReservationNotFoundException resNotFound = new ReservationNotFoundException(1L, 55L);
+        assertThat(resNotFound.getErrorCode()).isEqualTo(OverbookingErrorCode.RESERVATION_NOT_FOUND);
+        assertThat(resNotFound.getMessageArgs()).containsExactly(55L, 1L);
+        assertThat(resNotFound.getMessage()).isEqualTo("Reservation 55 was not found for event 1.");
+
+        ReservationAlreadyCancelledException alreadyCancelled = new ReservationAlreadyCancelledException(1L, 55L);
+        assertThat(alreadyCancelled.getErrorCode()).isEqualTo(OverbookingErrorCode.RESERVATION_ALREADY_CANCELLED);
+        assertThat(alreadyCancelled.getMessageArgs()).containsExactly(55L, 1L);
+        assertThat(alreadyCancelled.getMessage()).isEqualTo("Reservation 55 for event 1 is already cancelled.");
+
         Object[] returnedArgs = duplicate.getMessageArgs();
         returnedArgs[0] = "Mutated";
         assertThat(duplicate.getMessageArgs()).containsExactly("Alice", 7L);
@@ -144,9 +156,12 @@ class ErrorCatalogUnitTest {
 
     private static HttpStatus expectedHttpStatus(OverbookingErrorCode errorCode) {
         return switch (errorCode) {
-            case EVENT_NOT_FOUND -> HttpStatus.NOT_FOUND;
+            case EVENT_NOT_FOUND, RESERVATION_NOT_FOUND -> HttpStatus.NOT_FOUND;
             case VALIDATION_ERROR -> HttpStatus.BAD_REQUEST;
-            case EVENT_CAPACITY_EXCEEDED, DUPLICATE_RESERVATION, OPTIMISTIC_LOCK_CONFLICT -> HttpStatus.CONFLICT;
+            case EVENT_CAPACITY_EXCEEDED,
+                    DUPLICATE_RESERVATION,
+                    OPTIMISTIC_LOCK_CONFLICT,
+                    RESERVATION_ALREADY_CANCELLED -> HttpStatus.CONFLICT;
         };
     }
 
@@ -157,6 +172,7 @@ class ErrorCatalogUnitTest {
             case EVENT_CAPACITY_EXCEEDED -> new Object[] {1L, "STANDARD", 100};
             case DUPLICATE_RESERVATION -> new Object[] {"Alice", 1L};
             case OPTIMISTIC_LOCK_CONFLICT -> new Object[] {1L, 12L};
+            case RESERVATION_NOT_FOUND, RESERVATION_ALREADY_CANCELLED -> new Object[] {55L, 1L};
         };
     }
 
@@ -167,6 +183,7 @@ class ErrorCatalogUnitTest {
             case EVENT_CAPACITY_EXCEEDED -> List.of("1", "STANDARD", "100");
             case DUPLICATE_RESERVATION -> List.of("Alice", "1");
             case OPTIMISTIC_LOCK_CONFLICT -> List.of("1", "12");
+            case RESERVATION_NOT_FOUND, RESERVATION_ALREADY_CANCELLED -> List.of("55", "1");
         };
     }
 }

@@ -51,6 +51,25 @@ const commit = (overrides = {}) =>
     ...overrides,
   })
 
+const cancelTrace = (overrides = {}) =>
+  j({
+    ...base,
+    httpPath: '/api/events/1/reservations/1/cancel',
+    level: 'DEBUG',
+    event: 'cancel_decision_trace',
+    eventId: 1,
+    reservationId: 1,
+    guestName: 'g1',
+    tier: 'STANDARD',
+    outcome: 'CANCELLED',
+    reservedCountBefore: 1,
+    reservedCountAfter: 0,
+    versionBefore: 1,
+    versionAfter: 2,
+    errorCode: 'NONE',
+    ...overrides,
+  })
+
 const rules = (result) => result.violations.map((v) => v.rule)
 
 test('valid INFO and DEBUG traces pass and produce insights', () => {
@@ -172,4 +191,30 @@ test('requireDebug fails when only production events exist', () => {
   const info = j({ ...base, level: 'INFO', event: 'event_reset', eventId: 1 })
   assert.equal(verifyLogLines([info]).ok, true)
   assert.deepEqual(rules(verifyLogLines([info], { requireDebug: true })), ['DEBUG_REQUIRED'])
+})
+
+test('cancellation allows slot reuse, same-guest rebooking, and double-cancel rejection', () => {
+  const lines = [
+    commit({ guestName: 'alice', reservedCountBefore: 0, reservedCountAfter: 1, versionBefore: 0, versionAfter: 1 }),
+    cancelTrace({ guestName: 'alice', reservedCountBefore: 1, reservedCountAfter: 0, versionBefore: 1, versionAfter: 2 }),
+    cancelTrace({ guestName: 'alice', outcome: 'ALREADY_CANCELLED', reservedCountBefore: 0, reservedCountAfter: 0, versionBefore: 2, versionAfter: 2, errorCode: 'RESERVATION_ALREADY_CANCELLED' }),
+    cancelTrace({ reservationId: 99, guestName: 'NONE', tier: 'NONE', outcome: 'NOT_FOUND', reservedCountBefore: 0, reservedCountAfter: 0, versionBefore: 2, versionAfter: 2, errorCode: 'RESERVATION_NOT_FOUND' }),
+    commit({ guestName: 'alice', reservedCountBefore: 0, reservedCountAfter: 1, versionBefore: 2, versionAfter: 3 }),
+    j({ ...base, level: 'INFO', event: 'reservation_cancelled', eventId: 1, reservationId: 1, guestName: 'alice', tier: 'STANDARD', outcome: 'CANCELLED', reservedCount: 0, version: 2, casRetries: 0 }),
+    j({ ...base, level: 'WARN', event: 'reservation_cancel_rejected', eventId: 1, reservationId: 1, outcome: 'ALREADY_CANCELLED', errorCode: 'RESERVATION_ALREADY_CANCELLED', messageKey: 'error.overbooking.reservation_already_cancelled', httpStatus: 409, casRetries: 0 }),
+  ]
+  const result = verifyLogLines(lines, { requireDebug: true })
+  assert.equal(result.ok, true, JSON.stringify(result.violations))
+  assert.equal(result.metrics.cancelTotal, 3)
+  assert.equal(result.metrics.cancelOutcomes.CANCELLED, 1)
+  assert.equal(result.metrics.cancelOutcomes.ALREADY_CANCELLED, 1)
+  assert.equal(result.metrics.cancelOutcomes.NOT_FOUND, 1)
+})
+
+test('cancel underflow and mismatched error codes are detected', () => {
+  const result = verifyLogLines([
+    cancelTrace({ reservedCountBefore: 0, reservedCountAfter: -1, versionBefore: 1, versionAfter: 2 }),
+    cancelTrace({ outcome: 'ALREADY_CANCELLED', reservedCountBefore: 1, reservedCountAfter: 1, versionBefore: 1, versionAfter: 1, errorCode: 'NONE' }),
+  ])
+  assert.deepEqual(rules(result), ['CANCEL_UNDERFLOW', 'ERROR_CODE_MISMATCH'])
 })

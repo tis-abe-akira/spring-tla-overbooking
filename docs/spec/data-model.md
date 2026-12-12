@@ -1,4 +1,4 @@
-<!-- spec-meta: watches="spec/OverbookingSafe.tla,backend-guarded/src/main/java/com/example/overbooking/guarded/exception/OverbookingErrorCode.java,backend-guarded/src/main/java/com/example/overbooking/guarded/logging/OverbookingLogEvent.java,backend-guarded/src/main/resources/messages.properties,backend-guarded/src/main/resources/schema.sql,backend-guarded/src/main/resources/data.sql" snapshot-hash="3b599e24e3cd" -->
+<!-- spec-meta: watches="spec/OverbookingSafe.tla,backend-guarded/src/main/java/com/example/overbooking/guarded/exception/OverbookingErrorCode.java,backend-guarded/src/main/java/com/example/overbooking/guarded/logging/OverbookingLogEvent.java,backend-guarded/src/main/resources/messages.properties,backend-guarded/src/main/resources/schema.sql,backend-guarded/src/main/resources/data.sql" snapshot-hash="66fef2873c63" -->
 # データモデルと用語集
 
 オーバーブッキングポリシーが扱う用語、データ、状態の変化、エラーの意味、ログの方針をまとめます。
@@ -13,19 +13,20 @@
 | 合計上限 | 正式枠と予備枠の合計。現在は 110 件。どんな瞬間も超えてはならない。 |
 | PREMIUM | 優先される申込者ランク。申込全体の 5% を想定している。予備枠に入れる。 |
 | STANDARD | 通常の申込者ランク。申込全体の 95% を想定している。正式枠にだけ入れる。 |
-| 同一人物 | 前後の空白を除いた名前が同じ申込者。同じイベントに 1 件しか予約できない。 |
+| 同一人物 | 前後の空白を除いた名前が同じ申込者。同じイベントで同時に有効な予約を 1 件しか保持できない（キャンセル後は再予約できる）。 |
 | 待機キュー | 同時に申し込みが重なったとき、順番に処理するための待ち行列。 |
 | 追い越し | PREMIUM が、待っている STANDARD より先に処理されること。 |
 | 追い越し上限 | 1 人の STANDARD が追い越されてよい回数。現在は 3 回。上限に達した STANDARD は、次は必ず先に処理される。 |
-| 版番号 | 予約が確定するたびに 1 ずつ増える番号。同時更新の衝突を見つけるために使う。 |
-| 競合 | 同時に別の予約が確定して版番号が変わったため、自分の更新が空振りすること。空き枠があれば自動でやり直す。 |
+| 版番号 | 予約の確定またはキャンセルが完了するたびに 1 ずつ増える番号。同時更新の衝突を見つけるために使う。 |
+| 予約ステータス | 予約の状態。確定済み（`CONFIRMED`）とキャンセル済み（`CANCELLED`）の 2 種類。 |
+| 競合 | 同時に別の予約確定やキャンセルが完了して版番号が変わったため、自分の更新が空振りすること。条件を満たす限り自動でやり直す。 |
 | 飢餓 | 優先される人が来続けて、待っている人がいつまでも処理されないこと。追い越し上限で防ぐ。 |
 
 ## 2. 概念図（ER 図）
 
 ```mermaid
 erDiagram
-    EVENT ||--o{ RESERVATION : "予約が確定する"
+    EVENT ||--o{ RESERVATION : "予約を受け付ける"
     EVENT {
         number 正式枠
         number 予備枠
@@ -35,11 +36,14 @@ erDiagram
     RESERVATION {
         text 申込者名
         text ランク
+        text 予約ステータス
+        text 有効申込者名キー
         datetime 確定日時
+        datetime キャンセル日時
     }
 ```
 
-同じイベントの中では、申込者名は 1 件しか存在できません（データベースの一意制約でも保証します）。
+同じイベントの中では、状態が「確定済み（`CONFIRMED`）」の申込者名は 1 件しか存在できません（有効申込者名キー `active_guest_name` に対するデータベースの一意制約でも保証します。キャンセル時はこのキーを空 `NULL` に戻すため、履歴を残したまま同じ名前で再予約できます）。
 
 ## 3. 主要なデータ
 
@@ -47,22 +51,26 @@ erDiagram
 |---|---|---|
 | イベント枠 | 正式枠（capacity） | 既定 100 |
 | | 予備枠（overbookingLimit） | 既定 10 |
-| | 予約済み件数（reservedCount） | 0 以上、合計上限以下 |
-| | 版番号（version） | 確定のたびに 1 増える |
-| 予約 | 申込者名（guestName） | 前後の空白を除いて保存。同一イベントで重複不可 |
+| | 予約済み件数（reservedCount） | 0 以上、合計上限以下（有効な予約の件数と一致） |
+| | 版番号（version） | 確定およびキャンセルのたびに 1 増える |
+| 予約 | 申込者名（guestName） | 前後の空白を除いて保存 |
+| | 有効申込者名キー（activeGuestName） | `CONFIRMED` 中は申込者名と同じ値で重複不可。`CANCELLED` 時は `NULL` |
 | | ランク（tier） | `STANDARD` または `PREMIUM`。省略時は `STANDARD` |
+| | 予約ステータス（status） | `CONFIRMED` または `CANCELLED` |
 | | 確定日時（createdAt） | 確定した時刻 |
+| | キャンセル日時（cancelledAt） | キャンセル確定時に記録（未キャンセルは `NULL`） |
 
 ## 4. 予約の枠の使われ方
 
 ```mermaid
 stateDiagram-v2
     [*] --> 正式枠に空き
-    正式枠に空き --> 正式枠に空き : STANDARD または PREMIUM が確定
+    正式枠に空き --> 正式枠に空き : STANDARD / PREMIUM が確定、またはキャンセル
     正式枠に空き --> 予備枠のみ空き : 正式枠 100 件が埋まる
-    予備枠のみ空き --> 予備枠のみ空き : PREMIUM が確定（STANDARD は満席で拒否）
+    予備枠のみ空き --> 正式枠に空き : キャンセルで 100 件未満に戻る
+    予備枠のみ空き --> 予備枠のみ空き : PREMIUM が確定（STANDARD は満席で拒否）またはキャンセル
     予備枠のみ空き --> 満席 : 合計 110 件に達する
-    満席 --> [*]
+    満席 --> 予備枠のみ空き : キャンセルで 110 件未満に戻る
 ```
 
 ## 5. エラーカタログ
@@ -72,19 +80,22 @@ stateDiagram-v2
 | 業務上の意味 | エラーコード | HTTP | 利用者に見せる文言（日本語） | ログレベル |
 |---|---|---|---|---|
 | 対象イベントが存在しない | `EVENT_NOT_FOUND` | 404 | イベントが見つかりません | 警告 |
+| 対象予約が存在しない | `RESERVATION_NOT_FOUND` | 404 | 予約が見つかりません | 警告 |
 | 入力内容が正しくない | `VALIDATION_ERROR` | 400 | 入力内容に誤りがあります | 警告 |
 | ランクの上限に達した（満席） | `EVENT_CAPACITY_EXCEEDED` | 409 | 予約上限に達しました | 情報 |
 | 同じ人がすでに予約済み | `DUPLICATE_RESERVATION` | 409 | 重複予約です | 警告 |
+| 対象の予約はすでにキャンセル済み | `RESERVATION_ALREADY_CANCELLED` | 409 | すでにキャンセル済みの予約です | 警告 |
 | 同時更新の衝突が解消しなかった | `OPTIMISTIC_LOCK_CONFLICT` | 409 | 楽観ロック競合が発生しました | 警告 |
 
 エラー応答には、エラーコードに加えて文言の識別子（`messageKey`）も含まれます。画面や外部システムは、文言ではなくこの識別子で扱いを切り替えられます。
 
 ## 6. ログの方針
 
-- **本番運用（既定の情報レベル）。** 予約の確定・拒否、エラー応答、バースト集計、リセットだけを記録します。大量に出る判断の途中経過は記録しません。
-- **調査用（デバッグレベルを明示的に有効にしたときのみ）。** 次の二つの判断を 1 件ずつ記録し、「なぜその結果になったか」を後から説明できるようにします。
+- **本番運用（既定の情報レベル）。** 予約の確定・拒否・キャンセル・キャンセル拒否、エラー応答、バースト集計、リセットだけを記録します。大量に出る判断の途中経過は記録しません。
+- **調査用（デバッグレベルを明示的に有効にしたときのみ）。** 次の三つの判断を 1 件ずつ記録し、「なぜその結果になったか」を後から説明できるようにします。
   - 入場判断: どの順番で待機キューから取り出されたか、PREMIUM が何人を追い越したか、追い越し上限で STANDARD が守られたか。
   - 確定判断: 正式枠と予備枠のどちらに入ったか、確定の前後で件数と版番号がどう変わったか。
+  - キャンセル判断: 予約の減算と版番号の更新がどう行われたか、二重キャンセルや未存在予約をどう拒否したか。
 - すべてのログには、リクエストを追跡するための識別子（`X-Request-Id`）が付きます。
 - 調査用ログは、`mise run logs:verify` でモデルのルールとの矛盾を機械的に検査できます。
 
@@ -93,4 +104,5 @@ stateDiagram-v2
 1. 予備枠を PREMIUM だけに開放する方針でよいか。
 2. 追い越し上限を 3 回とする値は妥当か（上限が大きいほど PREMIUM に有利、小さいほど STANDARD の待ちが短い）。
 3. 同一人物の判定を「前後の空白を除いた名前の一致」としてよいか（表記ゆれや別人の同姓同名は区別できない）。
-4. エラー文言の言い回しは利用者に伝わるか。
+4. キャンセル済みの予約を履歴として残し、二重キャンセル時に `409 RESERVATION_ALREADY_CANCELLED` を返す方針でよいか（履歴を残さず削除すると未存在予約との区別ができなくなる）。
+5. エラー文言の言い回しは利用者に伝わるか。
