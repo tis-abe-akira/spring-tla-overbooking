@@ -37,6 +37,10 @@ JUnit 5 と Spring Boot 標準テスト (`spring-boot-starter-webmvc-test`) を�
 | IT-A5 | 逐次重複予約の拒否 (`409 DUPLICATE_RESERVATION`) | `"Alice"` 登録後に `"  Alice "` で再申込すると `409 DUPLICATE_RESERVATION` になり、`reservedCount` が増えないこと。 |
 | IT-A6 | `STANDARD` 満席後の `PREMIUM` オーバーブッキング枠利用 | `STANDARD` 100 件確定後、101 件目の `STANDARD` は `409 EVENT_CAPACITY_EXCEEDED`、続く `PREMIUM` 10 件は `201 Created` (`slotNumber` 101..110)、11 件目の `PREMIUM` は `409 EVENT_CAPACITY_EXCEEDED` になること。 |
 | IT-A7 | リセット API (`POST /api/events/1/reset`) | 予約確定後にリセットすると `reservedCount=0`, `version=0`, `reservations=[]` に戻り、同じ `guestName` で再予約できること。 |
+| IT-A8 | 予約キャンセル (`POST /reservations/{id}/cancel`) | 確定済み予約をキャンセルすると `200 OK` (`status=CANCELLED`, `cancelledAt!=null`) となり、`reservedCount` と `actualReservationCount` が 1 減って `reservations` 一覧から除外されること。 |
+| IT-A9 | キャンセル後の同一ゲスト再予約・複数回キャンセル | 予約 → キャンセル → 同一 `guestName` (前後空白付き含む) で再予約 → 再キャンセルが成功し、`duplicateGuestCount == 0` かつ `countConsistent == true` を維持すること。 |
+| IT-A10 | キャンセルによる空き枠のティア別再開放 | 100 `STANDARD` + 10 `PREMIUM` 満席 (`110`) から 1 `STANDARD` キャンセル後の `109` では `STANDARD` は拒否・`PREMIUM` は許可され、さらに `99` までキャンセルすると `STANDARD` も再予約可能になること。 |
+| IT-A11 | キャンセル異常系 (`404` / `409` / `400`) | 未存在 `eventId` で `404 EVENT_NOT_FOUND`、未存在または他イベント所属 `reservationId` で `404 RESERVATION_NOT_FOUND`、既キャンセル予約の再キャンセルで `409 RESERVATION_ALREADY_CANCELLED`、非数値 `reservationId` で `400 VALIDATION_ERROR` が返ること。 |
 
 ### 3.2 `ConcurrencyIntegrationTest` (並行ダブルサブミット & Virtual Threads バースト)
 
@@ -47,6 +51,8 @@ JUnit 5 と Spring Boot 標準テスト (`spring-boot-starter-webmvc-test`) を�
 | IT-C3 | 境界 (`reservedCount = 99`) での `STANDARD` と `PREMIUM` 競合 | 残枠 1 の状態で複数の `STANDARD` と `PREMIUM` が同時突入しても `bufferViolationsCount == 0` かつ `countConsistent == true` を保つこと。 |
 | IT-C4 | `POST /api/events/1/simulate` バーストテスト (`200` 件, `5% PREMIUM`, `10` 重複ペア) | `totalRequests = 200` 実行後、`confirmedCount + rejectedCapacityCount + rejectedDuplicateCount == 200`, `otherErrorCount == 0`, `confirmedCount <= 110`, `eventDetail.countConsistent == true`, `duplicateGuestCount == 0`, `bufferViolationsCount == 0`, `standardConfirmedCount <= 100` が成立すること。 |
 | IT-C5 | 不正なシミュレーション要求 (`duplicatePairs * 2 > totalRequests`) | `400 VALIDATION_ERROR` が返ること。 |
+| IT-C6 | 同一予約への同時二重キャンセル (30 スレッド) | 30 本の Virtual Threads が同一 `reservationId` を同時キャンセルしたとき、1 件のみ成功、29 件が `ReservationAlreadyCancelledException` となり、`reservedCount` が正確に 1 だけ減り `countConsistent == true` を維持すること。 |
+| IT-C7 | キャンセル + 同一ゲスト再予約 + 200 並列バースト混在 | 既存の確定予約キャンセル・同一ゲスト再予約・200 並列予約バーストを同時実行しても、`0 <= reservedCount <= 110`, `countConsistent == true`, `duplicateGuestCount == 0`, `bufferViolationsCount == 0`, `standardConfirmedCount + premiumConfirmedCount == actualReservationCount`, 例外・リトライ枯渇 `0` を満たすこと。 |
 
 ## 4. 完了基準
 

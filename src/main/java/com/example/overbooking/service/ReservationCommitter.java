@@ -5,6 +5,9 @@ import com.example.overbooking.domain.DuplicateReservationException;
 import com.example.overbooking.domain.Event;
 import com.example.overbooking.domain.EventNotFoundException;
 import com.example.overbooking.domain.Reservation;
+import com.example.overbooking.domain.ReservationAlreadyCancelledException;
+import com.example.overbooking.domain.ReservationNotFoundException;
+import com.example.overbooking.domain.ReservationStatus;
 import com.example.overbooking.domain.ReservationTier;
 import com.example.overbooking.repository.EventRepository;
 import com.example.overbooking.repository.ReservationRepository;
@@ -57,6 +60,34 @@ public class ReservationCommitter {
             } catch (DuplicateKeyException ex) {
                 throw new DuplicateReservationException(eventId, guestName);
             }
+        });
+    }
+
+    public Reservation tryCancel(long eventId, long reservationId) {
+        return transactionTemplate.execute(status -> {
+            Event event = eventRepository.findById(eventId)
+                    .orElseThrow(() -> new EventNotFoundException(eventId));
+
+            Reservation reservation = reservationRepository.findByIdAndEventId(reservationId, eventId)
+                    .orElseThrow(() -> new ReservationNotFoundException(eventId, reservationId));
+
+            if (reservation.status() == ReservationStatus.CANCELLED) {
+                throw new ReservationAlreadyCancelledException(eventId, reservationId);
+            }
+
+            // Acquire events lock before updating reservations to keep lock order identical to tryCommit.
+            int updatedEvent = eventRepository.tryDecrementReservedCount(eventId, event.version());
+            if (updatedEvent == 0) {
+                throw new OptimisticConflictException();
+            }
+
+            Instant cancelledAt = Instant.now();
+            int updatedReservation = reservationRepository.markCancelled(reservationId, eventId, cancelledAt);
+            if (updatedReservation == 0) {
+                throw new ReservationAlreadyCancelledException(eventId, reservationId);
+            }
+
+            return reservation.cancel(cancelledAt);
         });
     }
 }

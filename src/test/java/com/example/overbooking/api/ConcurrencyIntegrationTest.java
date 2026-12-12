@@ -2,6 +2,9 @@ package com.example.overbooking.api;
 
 import com.example.overbooking.domain.CapacityExceededException;
 import com.example.overbooking.domain.DuplicateReservationException;
+import com.example.overbooking.domain.Reservation;
+import com.example.overbooking.domain.ReservationAlreadyCancelledException;
+import com.example.overbooking.domain.ReservationStatus;
 import com.example.overbooking.domain.ReservationTier;
 import com.example.overbooking.service.EventService;
 import com.example.overbooking.service.ReservationService;
@@ -263,5 +266,164 @@ class ConcurrencyIntegrationTest {
                                 """))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.errorCode").value("VALIDATION_ERROR"));
+    }
+
+    @Test
+    void concurrentDoubleCancelAllowsExactlyOneCancellation() throws Exception {
+        Reservation target = reservationService.reserve(1L, "DoubleCancelTarget", ReservationTier.STANDARD);
+        reservationService.reserve(1L, "RemainingGuest", ReservationTier.STANDARD);
+
+        int threads = 30;
+        CountDownLatch ready = new CountDownLatch(threads);
+        CountDownLatch start = new CountDownLatch(1);
+        AtomicInteger cancelled = new AtomicInteger();
+        AtomicInteger alreadyCancelled = new AtomicInteger();
+        AtomicInteger unexpected = new AtomicInteger();
+
+        try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            List<Future<?>> futures = new ArrayList<>(threads);
+            for (int i = 0; i < threads; i++) {
+                futures.add(executor.submit(() -> {
+                    ready.countDown();
+                    start.await();
+                    try {
+                        Reservation result = reservationService.cancel(1L, target.id());
+                        if (result.status() == ReservationStatus.CANCELLED && result.cancelledAt() != null) {
+                            cancelled.incrementAndGet();
+                        } else {
+                            unexpected.incrementAndGet();
+                        }
+                    } catch (ReservationAlreadyCancelledException ex) {
+                        alreadyCancelled.incrementAndGet();
+                    } catch (RuntimeException ex) {
+                        unexpected.incrementAndGet();
+                    }
+                    return null;
+                }));
+            }
+            ready.await();
+            start.countDown();
+            for (Future<?> future : futures) {
+                future.get();
+            }
+        }
+
+        assertThat(cancelled.get()).isEqualTo(1);
+        assertThat(alreadyCancelled.get()).isEqualTo(threads - 1);
+        assertThat(unexpected.get()).isZero();
+
+        EventService.EventDetailSnapshot detail = eventService.getEventDetail(1L);
+        assertThat(detail.event().reservedCount()).isEqualTo(1);
+        assertThat(detail.actualReservationCount()).isEqualTo(1);
+        assertThat(detail.countConsistent()).isTrue();
+        assertThat(detail.duplicateGuestCount()).isZero();
+        assertThat(detail.bufferViolationsCount()).isZero();
+    }
+
+    @Test
+    void preservesAllInvariantsUnderMixed200BurstWithConcurrentCancellationsAndRebookings() throws Exception {
+        int prefilledCount = 40;
+        List<Reservation> prefilled = new ArrayList<>(prefilledCount);
+        for (int i = 0; i < prefilledCount; i++) {
+            prefilled.add(reservationService.reserve(1L, "prefill-guest-" + i, ReservationTier.STANDARD));
+        }
+
+        int cancelTasks = 40;
+        int doubleCancelTasks = 10;
+        int rebookSameGuestTasks = 20;
+        int newBurstTasks = 130; // Total = 200 concurrent tasks
+        int totalTasks = cancelTasks + doubleCancelTasks + rebookSameGuestTasks + newBurstTasks;
+
+        CountDownLatch ready = new CountDownLatch(totalTasks);
+        CountDownLatch start = new CountDownLatch(1);
+        AtomicInteger unexpected = new AtomicInteger();
+
+        try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            List<Future<?>> futures = new ArrayList<>(totalTasks);
+
+            for (int i = 0; i < cancelTasks; i++) {
+                long reservationId = prefilled.get(i).id();
+                futures.add(executor.submit(() -> {
+                    ready.countDown();
+                    start.await();
+                    try {
+                        reservationService.cancel(1L, reservationId);
+                    } catch (ReservationAlreadyCancelledException ex) {
+                        // Allowed when competing with doubleCancelTasks
+                    } catch (RuntimeException ex) {
+                        unexpected.incrementAndGet();
+                    }
+                    return null;
+                }));
+            }
+
+            for (int i = 0; i < doubleCancelTasks; i++) {
+                long reservationId = prefilled.get(i).id();
+                futures.add(executor.submit(() -> {
+                    ready.countDown();
+                    start.await();
+                    try {
+                        reservationService.cancel(1L, reservationId);
+                    } catch (ReservationAlreadyCancelledException ex) {
+                        // Expected for second cancel
+                    } catch (RuntimeException ex) {
+                        unexpected.incrementAndGet();
+                    }
+                    return null;
+                }));
+            }
+
+            for (int i = 0; i < rebookSameGuestTasks; i++) {
+                String guestName = "prefill-guest-" + i;
+                futures.add(executor.submit(() -> {
+                    ready.countDown();
+                    start.await();
+                    try {
+                        reservationService.reserve(1L, guestName, ReservationTier.STANDARD);
+                    } catch (DuplicateReservationException | CapacityExceededException ex) {
+                        // Allowed depending on linearization with cancel or capacity
+                    } catch (RuntimeException ex) {
+                        unexpected.incrementAndGet();
+                    }
+                    return null;
+                }));
+            }
+
+            for (int i = 0; i < newBurstTasks; i++) {
+                // Include duplicate names and ~15% PREMIUM requests to exercise buffer + deduplication.
+                String guestName = (i < 20) ? "burst-dup-" + (i % 10) : "burst-guest-" + i;
+                ReservationTier tier = (i % 7 == 0) ? ReservationTier.PREMIUM : ReservationTier.STANDARD;
+                futures.add(executor.submit(() -> {
+                    ready.countDown();
+                    start.await();
+                    try {
+                        reservationService.reserve(1L, guestName, tier);
+                    } catch (DuplicateReservationException | CapacityExceededException ex) {
+                        // Expected business rejections
+                    } catch (RuntimeException ex) {
+                        unexpected.incrementAndGet();
+                    }
+                    return null;
+                }));
+            }
+
+            ready.await();
+            start.countDown();
+            for (Future<?> future : futures) {
+                future.get();
+            }
+        }
+
+        assertThat(unexpected.get()).isZero();
+
+        EventService.EventDetailSnapshot detail = eventService.getEventDetail(1L);
+        assertThat(detail.event().reservedCount()).isBetween(0, detail.event().maxAllowed());
+        assertThat(detail.countConsistent()).isTrue();
+        assertThat(detail.actualReservationCount()).isEqualTo(detail.event().reservedCount());
+        assertThat(detail.duplicateGuestCount()).isZero();
+        assertThat(detail.bufferViolationsCount()).isZero();
+        assertThat(detail.standardConfirmedCount()).isLessThanOrEqualTo(detail.event().capacity());
+        assertThat(detail.standardConfirmedCount() + detail.premiumConfirmedCount())
+                .isEqualTo(detail.actualReservationCount());
     }
 }

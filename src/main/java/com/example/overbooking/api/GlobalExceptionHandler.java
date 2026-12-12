@@ -4,6 +4,8 @@ import com.example.overbooking.domain.CapacityExceededException;
 import com.example.overbooking.domain.ConcurrencyRetryExhaustedException;
 import com.example.overbooking.domain.DuplicateReservationException;
 import com.example.overbooking.domain.EventNotFoundException;
+import com.example.overbooking.domain.ReservationAlreadyCancelledException;
+import com.example.overbooking.domain.ReservationNotFoundException;
 import jakarta.validation.ConstraintViolationException;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
@@ -28,6 +30,28 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(EventNotFoundException.class)
     public ProblemDetail handleEventNotFound(EventNotFoundException ex) {
         return problem(HttpStatus.NOT_FOUND, "EVENT_NOT_FOUND", "event-not-found", "Event Not Found", ex.getMessage());
+    }
+
+    @ExceptionHandler(ReservationNotFoundException.class)
+    public ProblemDetail handleReservationNotFound(ReservationNotFoundException ex) {
+        return problem(
+                HttpStatus.NOT_FOUND,
+                "RESERVATION_NOT_FOUND",
+                "reservation-not-found",
+                "Reservation Not Found",
+                ex.getMessage()
+        );
+    }
+
+    @ExceptionHandler(ReservationAlreadyCancelledException.class)
+    public ProblemDetail handleReservationAlreadyCancelled(ReservationAlreadyCancelledException ex) {
+        return problem(
+                HttpStatus.CONFLICT,
+                "RESERVATION_ALREADY_CANCELLED",
+                "reservation-already-cancelled",
+                "Reservation Already Cancelled",
+                ex.getMessage()
+        );
     }
 
     @ExceptionHandler(DuplicateReservationException.class)

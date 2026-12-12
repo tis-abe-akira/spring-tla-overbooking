@@ -64,6 +64,14 @@ public class EventController {
         return ResponseEntity.created(location).body(ReservationResponse.from(created));
     }
 
+    @PostMapping("/{eventId}/reservations/{reservationId}/cancel")
+    public ReservationResponse cancelReservation(
+            @PathVariable long eventId,
+            @PathVariable long reservationId
+    ) {
+        return ReservationResponse.from(reservationService.cancel(eventId, reservationId));
+    }
+
     @PostMapping("/{eventId}/simulate")
     public SimulationResponse simulate(
             @PathVariable long eventId,

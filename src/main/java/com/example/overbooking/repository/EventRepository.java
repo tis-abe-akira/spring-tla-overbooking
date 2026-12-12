@@ -54,6 +54,20 @@ public class EventRepository {
                 .update();
     }
 
+    public int tryDecrementReservedCount(long eventId, long expectedVersion) {
+        return jdbcClient.sql("""
+                UPDATE events
+                SET reserved_count = reserved_count - 1,
+                    version = version + 1
+                WHERE id = :eventId
+                  AND version = :expectedVersion
+                  AND reserved_count > 0
+                """)
+                .param("eventId", eventId)
+                .param("expectedVersion", expectedVersion)
+                .update();
+    }
+
     public int resetCounts(long eventId) {
         return jdbcClient.sql("""
                 UPDATE events

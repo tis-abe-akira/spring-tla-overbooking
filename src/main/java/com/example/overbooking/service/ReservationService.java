@@ -10,6 +10,9 @@ import org.springframework.dao.TransientDataAccessException;
 import org.springframework.stereotype.Service;
 
 import java.util.Objects;
+import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.locks.LockSupport;
+import java.util.function.Supplier;
 
 @Service
 public class ReservationService {
@@ -36,12 +39,35 @@ public class ReservationService {
         String normalizedGuestName = Objects.requireNonNull(guestName, "guestName must not be null").trim();
         ReservationTier resolvedTier = ReservationTier.orDefault(tier);
 
-        try (AdmissionQueue.Permit ignored = admissionQueue.acquire(resolvedTier)) {
+        return executeWithAdmissionAndRetry(
+                eventId,
+                resolvedTier,
+                () -> reservationCommitter.tryCommit(eventId, normalizedGuestName, resolvedTier)
+        );
+    }
+
+    public Reservation cancel(long eventId, long reservationId) {
+        // Use PREMIUM admission priority so cancellations free slots promptly without breaking K=3 fairness.
+        return executeWithAdmissionAndRetry(
+                eventId,
+                ReservationTier.PREMIUM,
+                () -> reservationCommitter.tryCancel(eventId, reservationId)
+        );
+    }
+
+    private <T> T executeWithAdmissionAndRetry(long eventId, ReservationTier queueTier, Supplier<T> action) {
+        try (AdmissionQueue.Permit ignored = admissionQueue.acquire(queueTier)) {
             for (int attempt = 1; attempt <= maxRetries; attempt++) {
                 try {
-                    return reservationCommitter.tryCommit(eventId, normalizedGuestName, resolvedTier);
+                    return action.get();
                 } catch (OptimisticConflictException | TransientDataAccessException ex) {
-                    // Retry transient concurrency conflicts within the bounded retry budget.
+                    if (attempt < maxRetries) {
+                        // Break deterministic phase lockstep across concurrent permit holders.
+                        LockSupport.parkNanos(ThreadLocalRandom.current().nextLong(50_000L, 300_000L));
+                        if (Thread.currentThread().isInterrupted()) {
+                            throw new IllegalStateException("Interrupted while retrying reservation operation", ex);
+                        }
+                    }
                 }
             }
             throw new ConcurrencyRetryExhaustedException(eventId, maxRetries);
