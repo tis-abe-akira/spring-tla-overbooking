@@ -1,9 +1,16 @@
 <!-- spec-meta: watches="spec/OverbookingSafe.tla,spec/OverbookingSafe.cfg,backend-guarded/src/main/java/com/example/overbooking/guarded/domain/OverbookingPolicy.java,backend-guarded/src/main/java/com/example/overbooking/guarded/domain/PriorityScheduler.java,backend-guarded/src/main/java/com/example/overbooking/guarded/service/PriorityAdmissionQueue.java,backend-guarded/src/main/java/com/example/overbooking/guarded/service/ReservationCommitter.java,backend-guarded/src/main/java/com/example/overbooking/guarded/exception/OverbookingErrorCode.java,backend-guarded/src/main/resources/application.yml" snapshot-hash="b726a6843a10" -->
 # UC-01: 予約を受け付ける（ランク別の予備枠・優先待機・重複防止）
 
-## 1. 概要と当事者
+## はじめに（この文書の目的と対象業務）
 
-イベント枠への予約申込を受け付け、枠の上限を守りながら、PREMIUM を優先し、同じ人の二重予約を防ぐ業務です。多数の申込が同時に重なっても、ルールが破られないことが目的です。
+- **対象とする業務と背景:** 本システムは、定員のあるイベント枠に対して多数の予約申込を同時に受け付ける業務を扱います。人気のイベントでは受付開始直後に申込が集中し、素朴な先着処理だけでは「定員を超えて確定してしまう」「同じ人が連打で二重に予約してしまう」「優先すべき上位会員が通常会員に埋もれてしまう」といった問題が起きます。本業務では、予備枠を上位会員（PREMIUM）専用に確保し、待ち行列で PREMIUM を優先しながらも通常会員（STANDARD）が永遠に待たされない上限（追い越し上限）を設けることで、優先制御と公平性を両立します。
+- **この文書で定義し合意すること:** 申込を受け付けてから「確定」または「拒否」を返すまでの業務ルール（基本フロー、優先待機の仕組み、同時更新が衝突したときの扱い、拒否条件、システム全体で常に守る 7 つの約束）を定義します。業務担当者が「このルールで現場の期待に合っているか」を合意するための中心文書です。
+- **想定読者と関連文書:** 業務担当者・PdM・開発者を想定しています。本文で使う用語やエラー文言の定義は [データモデルと用語集](data-model.md)、挙動を画面上で試す手順は [UI-01: 画面仕様と操作マニュアル](UI-01_screen-spec-and-manual.md) を参照してください。
+- **対象外（スコープ外）:** 決済、キャンセル、複数イベントの同時管理、および利用者の認証は本仕様の対象外です。
+
+## 1. 関係する当事者
+
+この業務に関わる当事者と役割は次のとおりです。
 
 - **申込者（PREMIUM / STANDARD）。** 名前とランクを指定して予約を申し込む。
 - **システム。** 申込を順番に処理し、上限と重複を判定して、確定か拒否かを返す。
