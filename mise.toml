@@ -1,0 +1,10 @@
+[tools]
+java = "temurin-25"
+
+[tasks."test"]
+description = "Run unit and integration tests"
+run = "./gradlew test"
+
+[tasks."dev"]
+description = "Start the overbooking backend"
+run = "./gradlew bootRun"
