@@ -1,7 +1,10 @@
 # LLM の推論レビューだけに頼らない開発。TLA+ と Java の決定論的ゲートで並行バグを潰す実験記録
 
+![LLM の推論だけに頼らない！TLA+ × Java 決定論的ゲートで並行バグを潰す 5 層全体像](./images/eyecatch.jpg)
+
 > **投稿想定媒体:** Qiita / Zenn（一般のアプリケーション開発者・Java / Spring Boot エンジニア向け）
 > **ステータス:** 完成稿（v2 全実装・実測反映済み）
+> **アイキャッチ画像元:** [Gemini 共有リンク](https://share.gemini.google/ePJf10A9kHJR)
 
 ---
 
