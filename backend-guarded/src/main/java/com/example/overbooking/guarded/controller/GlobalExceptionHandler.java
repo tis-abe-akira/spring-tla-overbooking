@@ -2,6 +2,7 @@ package com.example.overbooking.guarded.controller;
 
 import com.example.overbooking.guarded.exception.DomainException;
 import com.example.overbooking.guarded.exception.OverbookingErrorCode;
+import com.example.overbooking.guarded.logging.OverbookingLogEvent;
 import java.util.Locale;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
@@ -49,12 +50,13 @@ public class GlobalExceptionHandler {
         String detail = messageSource.getMessage(errorCode.detailKey(), messageArgs, fallbackDetail, locale);
 
         log.atLevel(errorCode.logLevel())
-                .log(
-                        "problem_detail errorCode={} status={} messageKey={} locale={}",
-                        errorCode.code(),
-                        errorCode.httpStatus().value(),
-                        errorCode.messageKey(),
-                        locale);
+                .addKeyValue("event", OverbookingLogEvent.PROBLEM_DETAIL_RETURNED.eventName())
+                .addKeyValue("httpStatus", errorCode.httpStatus().value())
+                .addKeyValue("errorCode", errorCode.code())
+                .addKeyValue("messageKey", errorCode.messageKey())
+                .addKeyValue("problemType", errorCode.problemType().toString())
+                .addKeyValue("locale", locale.toLanguageTag())
+                .log("Returned RFC 9457 ProblemDetail");
 
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(errorCode.httpStatus(), detail);
         problem.setType(errorCode.problemType());

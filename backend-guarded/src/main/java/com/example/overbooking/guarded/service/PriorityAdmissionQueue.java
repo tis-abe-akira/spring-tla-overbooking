@@ -1,5 +1,6 @@
 package com.example.overbooking.guarded.service;
 
+import com.example.overbooking.guarded.domain.AdmissionDecisionSnapshot;
 import com.example.overbooking.guarded.domain.ApplicantTier;
 import com.example.overbooking.guarded.domain.PriorityScheduler;
 import com.example.overbooking.guarded.domain.QueuedRequest;
@@ -13,7 +14,13 @@ import org.springframework.stereotype.Component;
 @Component
 public class PriorityAdmissionQueue {
 
-    public record AdmissionPermit(int overtakenCount, long waitMs) {}
+    public record AdmissionPermit(
+            int overtakenCount,
+            long waitMs,
+            AdmissionDecisionSnapshot decision,
+            boolean requeued,
+            int activeCommitsAfter,
+            int maxConcurrentCommits) {}
 
     private static final class WaiterNode {}
 
@@ -97,7 +104,13 @@ public class PriorityAdmissionQueue {
             PriorityScheduler.DequeuedResult<WaiterNode> dequeued = PriorityScheduler.dequeueNext(queue, maxOvertakes);
             activeCommits++;
             long waitMs = (System.nanoTime() - startNanos) / 1_000_000L;
-            return new AdmissionPermit(dequeued.overtakenCount(), waitMs);
+            return new AdmissionPermit(
+                    dequeued.overtakenCount(),
+                    waitMs,
+                    dequeued.decision(),
+                    atHead,
+                    activeCommits,
+                    maxConcurrentCommits);
         } finally {
             lock.unlock();
         }

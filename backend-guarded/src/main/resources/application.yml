@@ -22,3 +22,10 @@ lab:
     max-overtakes: 3
     max-concurrent-commits: 4
     max-cas-retries: 50
+
+logging:
+  structured:
+    format:
+      console: logstash
+  level:
+    com.example.overbooking.guarded: INFO
