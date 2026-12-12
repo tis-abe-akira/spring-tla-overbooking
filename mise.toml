@@ -43,3 +43,19 @@ run = "npm run dev"
 description = "Run frontend typecheck and tests"
 dir = "frontend"
 run = "npm run typecheck && npm test"
+
+[tasks."spec:extract"]
+description = "Extract TLA+, Java domain/API/logging, and frontend facts as JSON"
+run = "node scripts/spec-tool.mjs extract"
+
+[tasks."spec:hash"]
+description = "Compute 12-char snapshot hash for watched files"
+run = "node scripts/spec-tool.mjs hash"
+
+[tasks."spec:check"]
+description = "Check docs/spec freshness and human-freeze integrity"
+run = "node scripts/spec-tool.mjs check"
+
+[tasks."spec:confirm-freeze"]
+description = "Confirm a reviewed human-freeze block and update its verified-hash"
+run = "node scripts/spec-tool.mjs confirm-freeze"
