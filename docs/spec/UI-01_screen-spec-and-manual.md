@@ -1,4 +1,4 @@
-<!-- spec-meta: watches="frontend/src/components/OverbookingLabPage.tsx,frontend/src/components/BackendPanel.tsx,frontend/src/components/CapacityGauge.tsx,frontend/src/components/SimulationDrilldown.tsx,frontend/src/components/TierSummaryTable.tsx,frontend/src/lib/overbooking.ts" snapshot-hash="7acef52b3b6e" -->
+<!-- spec-meta: watches="frontend/src/components/OverbookingLabPage.tsx,frontend/src/components/BackendPanel.tsx,frontend/src/components/CapacityGauge.tsx,frontend/src/components/SimulationDrilldown.tsx,frontend/src/components/TierSummaryTable.tsx,frontend/src/lib/overbooking.ts" snapshot-hash="8692efbe4089" -->
 # UI-01: 画面仕様と操作マニュアル
 
 ## はじめに（この文書の目的と対象業務）

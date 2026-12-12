@@ -21,11 +21,13 @@
 - 待機キューでは原則として `PREMIUM` を `STANDARD` より先に処理する。
 - 飢餓（Starvation）を防ぐため、待機中の `STANDARD` が後続の `PREMIUM` に追い越された回数 `overtakenCount` を記録する。
 - `overtakenCount` が追い越し上限 `K = 3` に達した `STANDARD` が先頭側にある場合、後続の `PREMIUM` にそれ以上追い越させず、その `STANDARD` を優先処理する。
-- 複数ワーカーが同時に `version` 楽観ロック（CAS）で衝突した場合、空き枠が残っている状態で `409` に落とさず、待機キュー先頭へ戻して内部リトライで再判定する。
+- 複数ワーカーが同時に `version` 楽観ロック（CAS）で衝突した場合、空き枠が残っている状態で `409` に落とさず、待機キュー先頭へ戻して内部リトライで再判定する。リトライ回数に上限は設けない（`OverbookingSafe.tla` の `goto AdmitAndRead` と同じ）。CAS の空振りは別リクエストの確定で `version` が進んだことを意味するので、1 リクエストの空振り回数は合計上限 `maxAllowed` 未満に収まる。
+- 待機キューと同時コミット上限（`max-concurrent-commits`）はイベントごとに独立しており、あるイベントの混雑が別イベントの追い越し回数や受付に影響しない。
 
 ## 同一人物の重複予約禁止
 
-- 前後の空白を除去して正規化した `guestName` が一致するリクエストは同一人物とみなす。
+- Unicode 正規化（NFKC）で全角英数字・全角スペースを半角にそろえ、前後の空白を除去（`String.strip()`）した `guestName` が一致するリクエストは同一人物とみなす。大文字・小文字は区別する。
+- 正規化後に空になる `guestName`（全角スペースだけの名前など）は `400 VALIDATION_ERROR` として拒否する。
 - 同一人物は 1 イベントにつき最大 1 件しか予約できない。
 - 既に予約済みの `guestName` による再申込は `409 DUPLICATE_RESERVATION` として拒否する。
 
@@ -52,7 +54,7 @@
 | `VALIDATION_ERROR` | `400` | `urn:overbooking:validation-error` | `error.overbooking.validation_error` | `WARN` | リクエストの Bean Validation 違反（モデル外の入力境界） |
 | `EVENT_CAPACITY_EXCEEDED` | `409` | `urn:overbooking:capacity-exceeded` | `error.overbooking.capacity_exceeded` | `INFO` | 対象ランクの上限超過（`WithinAllowedLimit` / `StandardWithinBaseCapacity` の拒否遷移 `Full`） |
 | `DUPLICATE_RESERVATION` | `409` | `urn:overbooking:duplicate-reservation` | `error.overbooking.duplicate_reservation` | `WARN` | 正規化済み `guestName` の重複申込（`NoDuplicateGuest` の拒否遷移 `Duplicate`） |
-| `OPTIMISTIC_LOCK_CONFLICT` | `409` | `urn:overbooking:optimistic-lock-conflict` | `error.overbooking.optimistic_lock_conflict` | `WARN` | 楽観ロック（CAS）再試行上限超過または待機中断（内部リトライ上限到達時の最終保護） |
+| `OPTIMISTIC_LOCK_CONFLICT` | `409` | `urn:overbooking:optimistic-lock-conflict` | `error.overbooking.optimistic_lock_conflict` | `WARN` | 受付待機中のスレッド割り込み（シャットダウン時など）。CAS 競合そのものは内部リトライで解消するため、この応答にはならない |
 
 - `ErrorCatalogUnitTest` が全定数の一意性、4xx ステータス、ログレベル、および日本語と英語の `.title` / `.detail` 解決を網羅検証する。
 - `ArchitectureTest`（`errorMetadataCentralizedInErrorCatalog`）が `DomainException` 継承クラスの配置と `HttpStatus` / `URI` 依存禁止、およびコントローラ層での `URI.create` 呼び出し禁止を機械検証する。
