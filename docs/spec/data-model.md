@@ -1,7 +1,12 @@
 <!-- spec-meta: watches="spec/OverbookingSafe.tla,backend-guarded/src/main/java/com/example/overbooking/guarded/exception/OverbookingErrorCode.java,backend-guarded/src/main/java/com/example/overbooking/guarded/logging/OverbookingLogEvent.java,backend-guarded/src/main/resources/messages.properties,backend-guarded/src/main/resources/schema.sql,backend-guarded/src/main/resources/data.sql" snapshot-hash="3b599e24e3cd" -->
 # データモデルと用語集
 
-オーバーブッキングポリシーが扱う用語、データ、状態の変化、エラーの意味、ログの方針をまとめます。
+## はじめに（この文書の目的と対象業務）
+
+- **対象とする業務と背景:** 本システムは、参加枠に上限のあるイベントに対してオンラインで予約を受け付ける業務を扱います。直前の取り消しを見込んだ予備枠（オーバーブッキング許容枠）を設けつつ、上位会員（PREMIUM）を優先し、多数の申込が同時に殺到しても定員超過や二重予約を起こさないことが目的です。
+- **この文書で定義し合意すること:** 業務担当者と開発者が同じ言葉で仕様を合意できるよう、この予約業務で使う用語の意味、管理するデータの構造と制約、枠の埋まり方（状態変化）、拒否時に利用者へ返すエラーと文言、および運用・調査ログの方針を定義します。
+- **想定読者と関連文書:** 主に業務担当者・PdM が用語定義やエラー文言の妥当性を合意するために読みます。受付手順や優先待機の業務ルールは [UC-01: 予約を受け付ける](UC-01_reservation-and-priority.md)、比較画面の見方と操作手順は [UI-01: 画面仕様と操作マニュアル](UI-01_screen-spec-and-manual.md) にまとめています。
+- **対象外（スコープ外）:** 決済、キャンセル処理、複数イベントの横断管理、および利用者の認証・会員管理は本仕様の対象外です。
 
 ## 1. 業務用語集
 
