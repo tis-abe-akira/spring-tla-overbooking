@@ -1,4 +1,4 @@
-<!-- spec-meta: watches="spec/OverbookingSafe.tla,spec/OverbookingSafe.cfg,backend-guarded/src/main/java/com/example/overbooking/guarded/domain/OverbookingPolicy.java,backend-guarded/src/main/java/com/example/overbooking/guarded/domain/PriorityScheduler.java,backend-guarded/src/main/java/com/example/overbooking/guarded/service/PriorityAdmissionQueue.java,backend-guarded/src/main/java/com/example/overbooking/guarded/service/ReservationCommitter.java,backend-guarded/src/main/java/com/example/overbooking/guarded/exception/OverbookingErrorCode.java,backend-guarded/src/main/resources/application.yml" snapshot-hash="b726a6843a10" -->
+<!-- spec-meta: watches="spec/OverbookingSafe.tla,spec/OverbookingSafe.cfg,backend-guarded/src/main/java/com/example/overbooking/guarded/domain/OverbookingPolicy.java,backend-guarded/src/main/java/com/example/overbooking/guarded/domain/PriorityScheduler.java,backend-guarded/src/main/java/com/example/overbooking/guarded/service/PriorityAdmissionQueue.java,backend-guarded/src/main/java/com/example/overbooking/guarded/service/ReservationCommitter.java,backend-guarded/src/main/java/com/example/overbooking/guarded/exception/OverbookingErrorCode.java,backend-guarded/src/main/resources/application.yml" snapshot-hash="ff0e9f75ba38" -->
 # UC-01: 予約を受け付ける（ランク別の予備枠・優先待機・重複防止）
 
 ## はじめに（この文書の目的と対象業務）
@@ -39,6 +39,7 @@
 - 原則として、PREMIUM は待っている STANDARD より先に処理されます（追い越し）。
 - ただし、1 人の STANDARD が追い越されてよい回数は 3 回までです。3 回追い越された STANDARD が先頭側にいるときは、後ろの PREMIUM にそれ以上追い越させず、その STANDARD を先に処理します。
 - この上限により、PREMIUM が来続けても STANDARD が永遠に待たされること（飢餓）はありません。
+- 待機キューはイベントごとに分かれています。あるイベントの混雑が、別のイベントの順番や追い越し回数に影響することはありません。
 
 | 処理される人 | 理由（記録に残る分類） | 意味 |
 |---|---|---|
@@ -50,7 +51,7 @@
 
 ## 5. 同時更新の衝突の扱い
 
-予約が同時に確定しようとすると、版番号の違いで一方が空振りする「競合」が起きます。競合しても、空き枠が残っている限り、システムは利用者に 409 を返さず、待機キューの先頭に戻して自動でやり直します。やり直しを重ねても解消しない場合に限り、`OPTIMISTIC_LOCK_CONFLICT` で拒否します。
+予約が同時に確定しようとすると、版番号の違いで一方が空振りする「競合」が起きます。競合しても、空き枠が残っている限り、システムは利用者に 409 を返さず、待機キューの先頭に戻して自動でやり直します。やり直しの回数に上限はありません。競合で空振りするのは、ほかの誰かの予約が確定したときだけなので、やり直しは合計上限（110 件）に達するまでに必ず終わります。`OPTIMISTIC_LOCK_CONFLICT` は、システム停止などで待機そのものが中断された場合にだけ返ります。
 
 ## 6. 代替フロー・例外フロー
 
@@ -59,9 +60,9 @@
 | 同じ名前の予約がすでにある | 拒否（409） | `DUPLICATE_RESERVATION` |
 | STANDARD が正式枠 100 件に達している | 拒否（409） | `EVENT_CAPACITY_EXCEEDED` |
 | PREMIUM が合計上限 110 件に達している | 拒否（409） | `EVENT_CAPACITY_EXCEEDED` |
-| 同時更新の衝突が解消しない | 拒否（409） | `OPTIMISTIC_LOCK_CONFLICT` |
+| システム停止などで受付待ちが中断された | 拒否（409） | `OPTIMISTIC_LOCK_CONFLICT` |
 | 存在しないイベントを指定した | 拒否（404） | `EVENT_NOT_FOUND` |
-| 名前が空など入力が不正 | 拒否（400） | `VALIDATION_ERROR` |
+| 名前が空、または全角スペースだけなど入力が不正 | 拒否（400） | `VALIDATION_ERROR` |
 | 同じ人が同時に 2 回申し込んだ（ダブルサブミット） | 1 件だけ確定し、もう 1 件は重複として拒否 | `DUPLICATE_RESERVATION` |
 
 ## 7. 常に成り立つ業務上の不変条件
@@ -93,7 +94,7 @@
 
 - **モデル検査（TLA+）。** 正式枠 2、予備枠 1、追い越し上限 1、5 人（STANDARD 3 人と PREMIUM 2 人、同名の組を含む）で、起こりうる全ての順序を網羅して確認しています（24,594 通りの状態）。**限界:** 小さな規模での網羅確認であり、任意の人数に対する証明ではありません。
 - **自動テスト。** 実際の規模（100 + 10、200 件同時）で、同時実行、エラー応答、ログ出力を確認しています。
-- **ミューテーションテスト。** 実装をわざと壊して、テストがそれに気づけるかを確認しています（118 件中 116 件を検出）。
+- **ミューテーションテスト。** 実装をわざと壊して、テストがそれに気づけるかを確認しています（126 件中 124 件を検出）。
 - **ログの事後検査。** 調査用ログを、第 7 節の不変条件と突き合わせます。**限界:** 検査できるのは「ログに出た範囲」です。ログに出ない判断の誤りは検出できません。
 - **この仕様が扱わないこと。** 決済、キャンセル、複数イベントの同時管理、利用者の認証は対象外です。
 
@@ -101,5 +102,5 @@
 
 1. PREMIUM の優先方式（追い越し上限つき）は、業務の期待に合っているか。
 2. 満席のとき、STANDARD に「予備枠は PREMIUM 専用」と伝える文言は必要か。
-3. 同時更新の衝突が解消しない場合に 409 で返す仕様でよいか（再試行の上限は 50 回）。
+3. 同時更新が衝突したときに、回数の上限なく自動でやり直す仕様でよいか（やり直しは合計上限に達するまでに必ず終わる）。
 4. キャンセルや枠の再開放が必要になった場合、この不変条件のうち見直すものはどれか。

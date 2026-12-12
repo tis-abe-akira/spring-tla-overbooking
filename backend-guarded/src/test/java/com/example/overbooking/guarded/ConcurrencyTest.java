@@ -231,6 +231,28 @@ class ConcurrencyTest {
     }
 
     @Test
+    void fullWidthSpacesAndWidthVariantsCountAsTheSameGuest() {
+        ReservationCallResult ideographicBlank = postReservation(1L, "\u3000\u3000", ApplicantTier.STANDARD);
+        assertThat(ideographicBlank.status()).isEqualTo(400);
+        assertThat(ideographicBlank.errorCode()).isEqualTo("VALIDATION_ERROR");
+
+        ReservationCallResult first = postReservation(1L, "\u3000山田太郎\u3000", ApplicantTier.STANDARD);
+        assertThat(first.status()).isEqualTo(201);
+        assertThat(first.reservation().guestName()).isEqualTo("山田太郎");
+
+        ReservationCallResult repeat = postReservation(1L, "山田太郎", ApplicantTier.STANDARD);
+        assertThat(repeat.status()).isEqualTo(409);
+        assertThat(repeat.errorCode()).isEqualTo("DUPLICATE_RESERVATION");
+
+        ReservationCallResult latin = postReservation(1L, "Alice", ApplicantTier.STANDARD);
+        assertThat(latin.status()).isEqualTo(201);
+        ReservationCallResult fullWidthLatin =
+                postReservation(1L, "\uFF21\uFF4C\uFF49\uFF43\uFF45", ApplicantTier.STANDARD);
+        assertThat(fullWidthLatin.status()).isEqualTo(409);
+        assertThat(fullWidthLatin.errorCode()).isEqualTo("DUPLICATE_RESERVATION");
+    }
+
+    @Test
     void problemDetailTitleAndDetailFollowAcceptLanguageWhileKeepingStableErrorMetadata() {
         ReservationCallResult created = postReservation(1L, "Alice", ApplicantTier.STANDARD);
         assertThat(created.status()).isEqualTo(201);

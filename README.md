@@ -11,8 +11,8 @@
 - **イベント枠 (`events`)**: `id`, `name`, `capacity`（正式枠 100）, `overbooking_limit`（予備枠 10、合計上限 `maxAllowed = 110`）, `reserved_count`, `version`
 - **予約 (`reservations`)**: `id`, `event_id`, `guest_name`, `tier`（`PREMIUM` / `STANDARD`）, `created_at`
 - **申込者ランクと予備枠**: 比率は `PREMIUM` 5% / `STANDARD` 95%。正式枠 `100` は全員に開放し、予備枠 `+10` は `PREMIUM` のみに開放する。
-- **優先待機キューと無飢餓（追い越し上限 `K = 3`）**: 待機キューでは `PREMIUM` を優先するが、先頭側の `STANDARD` が後続の `PREMIUM` に `K = 3` 回追い越されたら次は必ずその `STANDARD` を通す（`BoundedOvertakes`）。楽観ロック（CAS）の一時競合は `409` で落とさずキュー先頭へ戻して内部リトライする。
-- **同一人物の重複予約禁止**: 前後空白を除去（`trim()`）した `guestName` ごとに 1 イベント最大 1 件とする。`backend-guarded` は DB の `UNIQUE (event_id, guest_name)` 制約とトランザクション内判定で防ぎ、`backend-naive` は非ロックの `SELECT COUNT(*)` による TOCTOU のため重複当選が発生する。
+- **優先待機キューと無飢餓（追い越し上限 `K = 3`）**: 待機キューでは `PREMIUM` を優先するが、先頭側の `STANDARD` が後続の `PREMIUM` に `K = 3` 回追い越されたら次は必ずその `STANDARD` を通す（`BoundedOvertakes`）。待機キューはイベントごとに独立している。楽観ロック（CAS）の一時競合は `409` で落とさずキュー先頭へ戻し、TLA+ モデルと同じく回数上限なしで内部リトライする（CAS の空振りは別リクエストの確定を意味するため、リトライ回数は合計上限で自然に有界になる）。
+- **同一人物の重複予約禁止**: Unicode 正規化（NFKC）で全角・半角をそろえ、前後空白を除去（`strip()`）した `guestName` ごとに 1 イベント最大 1 件とする。全角スペースだけの名前は `400 VALIDATION_ERROR` で拒否する。`backend-guarded` は DB の `UNIQUE (event_id, guest_name)` 制約とトランザクション内判定で防ぎ、`backend-naive` は非ロックの `SELECT COUNT(*)` による TOCTOU のため重複当選が発生する。
 - **安全不変条件**:
   - `reserved_count <= capacity + overbooking_limit`（どの瞬間も合計上限 110 を超えない）
   - 正式枠 `100` を超える予備枠に `STANDARD` が入らない（`BufferReservedForPremium`）
@@ -117,7 +117,7 @@ mise run test:frontend
   - **ArchUnit (`ArchitectureTest`, 5 ルール)**: フィールドインジェクション禁止、Controller から Repository / `JdbcClient` への直接依存禁止、`@Transactional` の Service 層限定、汎用例外の直接スロー禁止、`errorMetadataCentralizedInErrorCatalog`（`DomainException` 継承先の `HttpStatus` / `URI` 依存禁止と Controller 層での `URI.create` 禁止）
   - **jqwik (`OverbookingPolicyPropertyTest`, 2 プロパティ)**: 任意の枠構成、5:95 分布、重複混在列に対する安全不変条件の検証
   - **単体・並行・構造化ログテスト**: `ErrorCatalogUnitTest` (3)、`LogCatalogUnitTest` (2)、`RequestTraceFilterUnitTest` (3)、`DomainPolicyUnitTest` (5)、`PrioritySchedulerUnitTest` (7)、`PriorityAdmissionQueueUnitTest` (4)、`ConcurrencyTest` (5)、`StructuredLoggingTest` (6)
-- `mise run mutation:guarded` は PITest で `116 / 118` 変異を殺傷（殺傷率 `98%`、行カバレッジ `200 / 206 = 97%`、未カバー変異 `0`）します。`OverbookingErrorCode`、`OverbookingLogEvent`、`RequestTraceFilter`、`AdmissionDecisionSnapshot`、`PriorityScheduler.dequeueNext`、`OverbookingPolicy`、`EventState` は 100% 殺傷です。
+- `mise run mutation:guarded` は PITest で `124 / 126` 変異を殺傷（殺傷率 `98%`、行カバレッジ `209 / 215 = 97%`、未カバー変異 `0`）します。`OverbookingErrorCode`、`OverbookingLogEvent`、`RequestTraceFilter`、`AdmissionDecisionSnapshot`、`PriorityScheduler.dequeueNext`、`OverbookingPolicy`、`EventState` は 100% 殺傷です。
 - `mise run test:frontend` は `tsc --noEmit`（エラー 0）と Vitest 21 テストを実行します。
 
 ### 実験 3: ブラウザ画面で 200 件バーストと同名 2 並列を比較する
@@ -170,6 +170,15 @@ curl -i -X POST http://localhost:8082/api/events/1/reservations \
 - **実行ログのモデル合致検査**: 取得した構造化 JSON ログ（例: [docs/evidence/debug-trace-burst-200.jsonl](docs/evidence/debug-trace-burst-200.jsonl)）を `mise run logs:verify -- --file docs/evidence/debug-trace-burst-200.jsonl --require-debug` に通すと、全イベントのスキーマ、`BoundedOvertakes`、`BufferReservedForPremium`、`NoDuplicateGuest`、CAS 状態遷移、および集計との突合を事後検査できます。
 - **合意用ドキュメントの鮮度検査**: コードや TLA+ を更新したあと `mise run spec:check -- --verify-freeze-unchanged` を実行すると、[docs/spec/](docs/spec/README.md) のどの仕様書や `human-freeze` ブロックを見直すべきかハッシュ差分で自動検知します。
 
+## CI（GitHub Actions）
+
+`.github/workflows/ci.yml` が push と pull request ごとに次のゲートを強制します。
+
+- `backend`: `./gradlew check`（Spotless、ArchUnit、jqwik、両バックエンドのテスト）
+- `mutation`: `./gradlew :backend-guarded:pitest`
+- `frontend`: `npm ci` のあと `mise run test:frontend`（型検査と Vitest）
+- `spec`: `tlc:safe` が全探索で通ること、`OverbookingBug` が不変条件違反（TLC 終了コード 12）を報告すること、PlusCal の翻訳結果がコミット済みであること、`spec:check`、`logs:verify:test`
+
 ## `backend-naive` と `backend-guarded` の比較
 
 | 比較項目 | `backend-naive` (ポート 8081) | `backend-guarded` (ポート 8082) |
@@ -179,7 +188,7 @@ curl -i -X POST http://localhost:8082/api/events/1/reservations \
 | 待機キューと優先制御 | なし | `PriorityAdmissionQueue`（`PREMIUM` 優先、追い越し上限 `K = 3`、CAS 競合時は先頭再投入） |
 | エラー設計 | `NaiveApiException` による個別 `ProblemDetail` | `OverbookingErrorCode`（5 種）+ `messages*.properties`（ja / en）+ RFC 9457 `ProblemDetail`（`errorCode`, `messageKey`） |
 | 構造化ログ | 標準ログのみ | Spring Boot 4.1.2 Logstash JSON + `OverbookingLogEvent`（7 種、`PRODUCTION` / `DIAGNOSTIC_DEBUG` 分離）+ `RequestTraceFilter` |
-| 品質ゲート | テスト 6 件のみ | Spotless + ArchUnit 5 ルール + jqwik 2 プロパティ + テスト 42 件 + PITest 98% (116/118) |
+| 品質ゲート | テスト 6 件のみ | Spotless + ArchUnit 5 ルール + jqwik 2 プロパティ + テスト 45 件 + PITest 98% (124/126) + GitHub Actions CI |
 | 200 並列バースト結果 (実測例) | `200 / 110`（超過 +90、重複 10 名、予備枠侵入 91 件） | `101 / 110`（超過 0、重複 0、予備枠侵入 0、最大追い越し 3 / 3、CAS リトライ 166 回） |
 
 ## 設計メモ

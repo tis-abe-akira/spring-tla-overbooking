@@ -1,0 +1,70 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend check (Spotless, ArchUnit, jqwik, tests)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jdx/mise-action@v2
+      - uses: gradle/actions/setup-gradle@v4
+      - run: ./gradlew check --console=plain
+
+  mutation:
+    name: Mutation testing (PITest)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jdx/mise-action@v2
+      - uses: gradle/actions/setup-gradle@v4
+      - run: ./gradlew :backend-guarded:pitest --console=plain
+
+  frontend:
+    name: Frontend typecheck and tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jdx/mise-action@v2
+      - run: npm ci
+        working-directory: frontend
+      - run: mise run test:frontend
+
+  spec:
+    name: TLA+ model checking and spec drift
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jdx/mise-action@v2
+      - uses: actions/cache@v4
+        with:
+          path: spec/.cache
+          key: tla2tools-v1.8.0
+      - run: mise run setup:tla
+      - name: OverbookingSafe passes exhaustively
+        run: mise run tlc:safe
+      - name: OverbookingBug reports an invariant violation
+        run: |
+          set +e
+          ./spec/run-tlc.sh OverbookingBug | tee tlc-bug.log
+          rc=${PIPESTATUS[0]}
+          set -e
+          if [ "$rc" -ne 12 ] || ! grep -q "is violated" tlc-bug.log; then
+            echo "Expected OverbookingBug to violate an invariant (TLC exit 12), got exit $rc"
+            exit 1
+          fi
+      - name: PlusCal translation is committed
+        run: git diff --exit-code -- spec/
+      - run: mise run spec:check
+      - run: mise run logs:verify:test
