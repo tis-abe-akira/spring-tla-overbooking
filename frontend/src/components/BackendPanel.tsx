@@ -1,22 +1,29 @@
 import { useId, useState, type FormEvent } from 'react';
 import {
+  DEFAULT_DOUBLE_SUBMIT_GUEST,
   computeOverflowCount,
   deriveEventStatus,
-  formatTimestamp,
+  isApplicantTier,
+  roundMs,
+  type ApplicantTier,
   type BackendMeta,
-  type BurstSummary,
+  type DoubleSubmitSummary,
   type EventDetail,
   type EventStatusKind,
   type ProblemDetailInfo,
+  type SimulationResult,
 } from '../lib/overbooking';
+import { CapacityGauge } from './CapacityGauge';
 import { HelpPopover } from './HelpPopover';
-import { RaceTimeline } from './RaceTimeline';
-import { SeatSlotGrid } from './SeatSlotGrid';
+import { ProblemDetailBox } from './ProblemDetailBox';
+import { SimulationDrilldown } from './SimulationDrilldown';
+import { TierSummaryTable } from './TierSummaryTable';
 
 export type SingleReservationFeedback =
   | {
       readonly kind: 'confirmed';
       readonly guestName: string;
+      readonly tier: ApplicantTier;
       readonly reservationId: number;
     }
   | {
@@ -31,44 +38,19 @@ export type SingleReservationFeedback =
 export interface BackendPanelProps {
   readonly meta: BackendMeta;
   readonly event: EventDetail;
-  readonly burstSummary: BurstSummary | null;
+  readonly simulationResult: SimulationResult | null;
+  readonly doubleSubmitSummary: DoubleSubmitSummary | null;
+  readonly lastExperimentKind: 'simulation' | 'double-submit' | null;
   readonly singleFeedback: SingleReservationFeedback | null;
   readonly showPanelActions: boolean;
-  readonly isBurstRunning: boolean;
+  readonly isSimulating: boolean;
+  readonly isDoubleSubmitting: boolean;
   readonly isResetting: boolean;
   readonly isReservingSingle: boolean;
-  readonly onBurstAttack: () => void;
+  readonly onSimulate: () => void;
+  readonly onDoubleSubmit: (guestName?: string, tier?: ApplicantTier) => void;
   readonly onReset: () => void;
-  readonly onReserveSingle: (guestName: string) => Promise<void> | void;
-}
-
-function ProblemDetailBox({ problem }: { readonly problem: ProblemDetailInfo }) {
-  return (
-    <div className="problem-box">
-      <div className="problem-box__header">
-        <span>RFC 9457 ProblemDetail</span>
-        <span className="numeric">HTTP {problem.status}</span>
-      </div>
-      <dl className="problem-box__meta">
-        <div className="problem-box__row">
-          <dt className="problem-box__key">errorCode</dt>
-          <dd className="problem-box__value">{problem.errorCode ?? '—'}</dd>
-        </div>
-        <div className="problem-box__row">
-          <dt className="problem-box__key">type</dt>
-          <dd className="problem-box__value">{problem.type}</dd>
-        </div>
-        <div className="problem-box__row">
-          <dt className="problem-box__key">title</dt>
-          <dd className="problem-box__value">{problem.title}</dd>
-        </div>
-        <div className="problem-box__row">
-          <dt className="problem-box__key">detail</dt>
-          <dd className="problem-box__value">{problem.detail}</dd>
-        </div>
-      </dl>
-    </div>
-  );
+  readonly onReserveSingle: (guestName: string, tier: ApplicantTier) => Promise<void> | void;
 }
 
 function StatusPill({
@@ -87,6 +69,12 @@ function StatusPill({
         </span>
       );
     }
+    case 'violated':
+      return (
+        <span className="status-pill status-pill--overbooked" role="alert">
+          不変条件違反
+        </span>
+      );
     case 'full':
       return (
         <span className="status-pill status-pill--full" role="status">
@@ -120,7 +108,7 @@ function SingleFeedbackBanner({
     case 'confirmed':
       return (
         <div className="form-feedback form-feedback--ok" role="status">
-          {feedback.guestName} の予約を確定しました（ID: #{feedback.reservationId}）
+          {feedback.guestName}（{feedback.tier}）の予約を確定しました（ID: #{feedback.reservationId}）
         </div>
       );
     case 'conflict':
@@ -146,28 +134,34 @@ function SingleFeedbackBanner({
 export function BackendPanel({
   meta,
   event,
-  burstSummary,
+  simulationResult,
+  doubleSubmitSummary,
+  lastExperimentKind,
   singleFeedback,
   showPanelActions,
-  isBurstRunning,
+  isSimulating,
+  isDoubleSubmitting,
   isResetting,
   isReservingSingle,
-  onBurstAttack,
+  onSimulate,
+  onDoubleSubmit,
   onReset,
   onReserveSingle,
 }: BackendPanelProps) {
   const [guestName, setGuestName] = useState('');
+  const [tier, setTier] = useState<ApplicantTier>('STANDARD');
   const headingId = useId();
   const guestInputId = useId();
-  const tableCaptionId = useId();
+  const tierSelectId = useId();
 
   const status = deriveEventStatus(event);
-  const isBusy = isBurstRunning || isResetting || isReservingSingle;
+  const isBusy = isSimulating || isDoubleSubmitting || isResetting || isReservingSingle;
   const panelTitle = meta.target === 'naive' ? 'ガードなし' : 'ガードあり';
+  const isViolatedPanel = status === 'overbooked' || status === 'violated';
   const panelClass = [
     'backend-panel',
     `backend-panel--${meta.target}`,
-    status === 'overbooked' ? 'backend-panel--overbooked' : null,
+    isViolatedPanel ? 'backend-panel--overbooked' : null,
   ]
     .filter(Boolean)
     .join(' ');
@@ -178,8 +172,13 @@ export function BackendPanel({
     if (trimmed.length === 0) {
       return;
     }
-    await onReserveSingle(trimmed);
+    await onReserveSingle(trimmed, tier);
     setGuestName('');
+  }
+
+  function handleManualDoubleSubmit() {
+    const targetName = guestName.trim() || DEFAULT_DOUBLE_SUBMIT_GUEST;
+    onDoubleSubmit(targetName, tier);
   }
 
   return (
@@ -205,7 +204,7 @@ export function BackendPanel({
         <div className="stat-hero__ratio">
           <span
             className={
-              status === 'overbooked'
+              isViolatedPanel
                 ? 'stat-hero__count stat-hero__count--overbooked numeric'
                 : 'stat-hero__count numeric'
             }
@@ -228,6 +227,14 @@ export function BackendPanel({
               <span className="stat-hero__mismatch">不整合</span>
             </>
           ) : null}
+          {simulationResult !== null ? (
+            <>
+              <span aria-hidden="true"> · </span>
+              <span>所要 {roundMs(simulationResult.totalDurationMs)}ms</span>
+              <span aria-hidden="true"> · </span>
+              <span>CASリトライ {simulationResult.totalCasRetries}</span>
+            </>
+          ) : null}
         </p>
       </div>
 
@@ -237,9 +244,18 @@ export function BackendPanel({
             type="button"
             className="button button-primary"
             disabled={isBusy}
-            onClick={onBurstAttack}
+            onClick={onSimulate}
           >
-            {isBurstRunning ? '同時10件送信中…' : '同時10件アタック'}
+            {isSimulating ? '200件バースト実行中…' : '200件バースト (5:95)'}
+            <span className="visually-hidden">（{meta.shortLabel}）</span>
+          </button>
+          <button
+            type="button"
+            className="button button-secondary"
+            disabled={isBusy}
+            onClick={() => onDoubleSubmit()}
+          >
+            {isDoubleSubmitting ? '送信中…' : '同名2並列'}
             <span className="visually-hidden">（{meta.shortLabel}）</span>
           </button>
           <button
@@ -254,14 +270,29 @@ export function BackendPanel({
         </div>
       ) : null}
 
-      <SeatSlotGrid event={event} burstSummary={burstSummary} />
+      <CapacityGauge
+        target={meta.target}
+        event={event}
+        simulationResult={simulationResult}
+      />
 
-      <RaceTimeline target={meta.target} event={event} burstSummary={burstSummary} />
+      <TierSummaryTable
+        panelLabel={meta.shortLabel}
+        simulationResult={simulationResult}
+        doubleSubmitSummary={doubleSubmitSummary}
+        lastExperimentKind={lastExperimentKind}
+      />
+
+      <SimulationDrilldown
+        panelLabel={meta.shortLabel}
+        event={event}
+        simulationResult={simulationResult}
+      />
 
       <details className="panel-drawer" open={singleFeedback !== null ? true : undefined}>
         <summary className="panel-drawer__summary">
           <span className="panel-drawer__label">
-            手動予約・予約一覧（{event.reservations.length} 件）
+            手動予約（1件予約・同名2並列 · 現在 {event.reservations.length} 件）
           </span>
           <span className="panel-drawer__chevron" aria-hidden="true">
             ▾
@@ -288,57 +319,52 @@ export function BackendPanel({
                 disabled={isBusy}
               />
             </div>
-            <button
-              type="submit"
-              className="button button-dark"
-              disabled={isBusy || guestName.trim().length === 0}
-            >
-              {isReservingSingle ? '送信中…' : '1件予約'}
-              <span className="visually-hidden">（{meta.shortLabel}）</span>
-            </button>
+
+            <div className="field-group field-group--tier">
+              <label htmlFor={tierSelectId} className="field-label">
+                ランク
+                <span className="visually-hidden">（{meta.shortLabel}）</span>
+              </label>
+              <select
+                id={tierSelectId}
+                className="select-input"
+                name="tier"
+                value={tier}
+                onChange={(changeEvent) => {
+                  const next = changeEvent.target.value;
+                  if (isApplicantTier(next)) {
+                    setTier(next);
+                  }
+                }}
+                disabled={isBusy}
+              >
+                <option value="STANDARD">STANDARD</option>
+                <option value="PREMIUM">PREMIUM</option>
+              </select>
+            </div>
+
+            <div className="single-form__actions">
+              <button
+                type="submit"
+                className="button button-dark"
+                disabled={isBusy || guestName.trim().length === 0}
+              >
+                {isReservingSingle ? '送信中…' : '1件予約'}
+                <span className="visually-hidden">（{meta.shortLabel}）</span>
+              </button>
+              <button
+                type="button"
+                className="button button-secondary"
+                disabled={isBusy}
+                onClick={handleManualDoubleSubmit}
+              >
+                同名2並列
+                <span className="visually-hidden">（手動入力・{meta.shortLabel}）</span>
+              </button>
+            </div>
           </form>
 
           {singleFeedback !== null ? <SingleFeedbackBanner feedback={singleFeedback} /> : null}
-
-          <div
-            tabIndex={0}
-            role="region"
-            aria-labelledby={tableCaptionId}
-            className="table-wrapper"
-          >
-            <table className="reservation-table">
-              <caption id={tableCaptionId}>
-                予約一覧（{meta.shortLabel}・{event.reservations.length} 件）
-              </caption>
-              <thead>
-                <tr>
-                  <th scope="col">ID</th>
-                  <th scope="col">ゲスト名</th>
-                  <th scope="col">予約時刻</th>
-                </tr>
-              </thead>
-              <tbody>
-                {event.reservations.length === 0 ? (
-                  <tr>
-                    <td colSpan={3} className="empty-state">
-                      まだ予約はありません。「同時10件アタック」または「1件予約」を試してください。
-                    </td>
-                  </tr>
-                ) : (
-                  event.reservations.map((reservation, index) => (
-                    <tr
-                      key={reservation.id}
-                      className={index + 1 > event.maxAllowed ? 'is-overflow' : undefined}
-                    >
-                      <td className="numeric">#{reservation.id}</td>
-                      <td>{reservation.guestName}</td>
-                      <td className="numeric">{formatTimestamp(reservation.createdAt)}</td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
         </div>
       </details>
     </article>

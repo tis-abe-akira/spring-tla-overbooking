@@ -1,9 +1,12 @@
 import {
+  MAX_OVERTAKES_LIMIT,
   computeOverflowCount,
-  deriveEventStatus,
+  hasInvariantViolation,
+  hasRemainingPremiumBuffer,
   type BackendTarget,
-  type BurstSummary,
+  type DoubleSubmitSummary,
   type EventDetail,
+  type SimulationResult,
   type ViewMode,
 } from './overbooking';
 
@@ -11,14 +14,8 @@ export type SpecFilename = 'OverbookingBug.tla' | 'OverbookingSafe.tla';
 
 export type NarrativeAction =
   | {
-      readonly kind: 'retry-guarded';
+      readonly kind: 'book-premium-buffer';
       readonly label: string;
-      readonly requestCount: number;
-    }
-  | {
-      readonly kind: 'probe-full-guarded';
-      readonly label: string;
-      readonly requestCount: number;
     }
   | {
       readonly kind: 'none';
@@ -59,51 +56,61 @@ export interface LabNarrativeInput {
   readonly viewMode: ViewMode;
   readonly naiveEvent: EventDetail | null;
   readonly guardedEvent: EventDetail | null;
-  readonly naiveBurst: BurstSummary | null;
-  readonly guardedBurst: BurstSummary | null;
-  readonly guardedObservedCapacityConflict?: boolean;
+  readonly naiveSimulation: SimulationResult | null;
+  readonly guardedSimulation: SimulationResult | null;
+  readonly naiveDoubleSubmit: DoubleSubmitSummary | null;
+  readonly guardedDoubleSubmit: DoubleSubmitSummary | null;
 }
 
 function formatDurationMs(durationMs: number): string {
   return `${Math.round(durationMs)}ms`;
 }
 
-function isExercised(event: EventDetail | null, burst: BurstSummary | null): boolean {
-  if (burst !== null) {
+function isExercised(
+  event: EventDetail | null,
+  simulation: SimulationResult | null,
+  doubleSubmit: DoubleSubmitSummary | null,
+): boolean {
+  if (simulation !== null || doubleSubmit !== null) {
     return true;
   }
   return event !== null && Math.max(event.reservedCount, event.actualReservationCount) > 0;
 }
 
-function buildGuardedAction(
-  guardedEvent: EventDetail,
-  guardedBurst: BurstSummary | null,
-  observedCapacityConflict: boolean,
-): NarrativeAction {
-  const occupied = Math.max(guardedEvent.reservedCount, guardedEvent.actualReservationCount);
-  const remaining = Math.max(guardedEvent.maxAllowed - occupied, 0);
+function formatNaiveViolations(event: EventDetail): readonly string[] {
+  const parts: string[] = [];
+  const overflow = computeOverflowCount(event);
+  if (overflow > 0) {
+    parts.push(`+${overflow} 件超過`);
+  }
+  if (event.duplicateGuestCount > 0) {
+    parts.push(`重複 ${event.duplicateGuestCount} 名`);
+  }
+  if (event.bufferViolationsCount > 0) {
+    parts.push(`予備枠侵入 ${event.bufferViolationsCount} 件`);
+  }
+  return parts;
+}
 
-  if (remaining > 0) {
+function buildGuardedAction(guardedEvent: EventDetail): NarrativeAction {
+  if (hasRemainingPremiumBuffer(guardedEvent)) {
     return {
-      kind: 'retry-guarded',
-      label: '8082 をリトライで埋める',
-      requestCount: Math.max(remaining + 3, 4),
+      kind: 'book-premium-buffer',
+      label: '予備枠へ PREMIUM 1件',
     };
   }
 
-  const sawCapacityConflict =
-    observedCapacityConflict || (guardedBurst !== null && guardedBurst.capacityConflicts > 0);
-  if (sawCapacityConflict) {
+  const occupied = Math.max(guardedEvent.reservedCount, guardedEvent.actualReservationCount);
+  if (occupied >= guardedEvent.maxAllowed && !hasInvariantViolation(guardedEvent)) {
     return {
       kind: 'none',
-      badgeLabel: '2 種の 409 ガード確認済み',
+      badgeLabel: `上限 ${guardedEvent.maxAllowed} 到達 · 全不変条件を維持`,
     };
   }
 
   return {
-    kind: 'probe-full-guarded',
-    label: '満席 409 を確認',
-    requestCount: 3,
+    kind: 'none',
+    badgeLabel: null,
   };
 }
 
@@ -114,9 +121,9 @@ function buildIdleNarrative(viewMode: ViewMode): LabNarrative {
         phase: 'idle',
         tone: 'neutral',
         eyebrow: 'TLA+ 検証仮説 · OverbookingBug',
-        headline: '50ms の TOCTOU 窓が上限チェックを無力化する',
+        headline: 'TOCTOU と UNIQUE 欠落が上限・予備枠・重複不変条件を破壊する',
         diagnosis:
-          'OverbookingBug.tla では CheckCapacity と CommitReservation が別アクションに分離されており、同時到着した要求が同じ残枠を参照して上限 6 を突き抜けます。同時10件アタックで不変条件 WithinAllowedLimit の破綻を再現できます。',
+          'OverbookingBug.tla では参照と更新が分離され、正式枠 100 + PREMIUM 予備枠 10 = 上限 110 の制約も UNIQUE(event_id, guest_name) も持たないため、200 並列バーストや同名2並列で全不変条件が破綻します。',
         specs: ['OverbookingBug.tla'],
         action: { kind: 'none', badgeLabel: null },
       };
@@ -125,9 +132,9 @@ function buildIdleNarrative(viewMode: ViewMode): LabNarrative {
         phase: 'idle',
         tone: 'neutral',
         eyebrow: 'TLA+ 検証仮説 · OverbookingSafe',
-        headline: 'ReadEvent → CheckAndCommit の CAS 更新で上限を死守する',
+        headline: 'K=3 優先ゲートと CAS・UNIQUE 制約で全不変条件を死守する',
         diagnosis:
-          'OverbookingSafe.tla では version と reserved_count < maxAllowed を 1 つの条件付き UPDATE に閉じ込め、競合した要求を OPTIMISTIC_LOCK_CONFLICT (409) または EVENT_CAPACITY_EXCEEDED (409) で拒否します。',
+          'OverbookingSafe.tla では STANDARD を正式枠 100 までに制限し、PREMIUM のみ +10 予備枠へ通しつつ、追い越し上限 K=3・楽観ロック CAS・UNIQUE(event_id, guest_name) で 409 拒否を返します。',
         specs: ['OverbookingSafe.tla'],
         action: { kind: 'none', badgeLabel: null },
       };
@@ -136,9 +143,9 @@ function buildIdleNarrative(viewMode: ViewMode): LabNarrative {
         phase: 'idle',
         tone: 'neutral',
         eyebrow: 'TLA+ 検証仮説 · 並列比較',
-        headline: 'CheckCapacity ≠ CommitReservation と CAS 原子更新の分岐を比較する',
+        headline: '100+10 予備枠・K=3 優先制御・同名重複ガードの分岐を比較する',
         diagnosis:
-          'OverbookingBug.tla（8081）は参照と更新の 50ms 窓で同時要求が上限 6 をすり抜ける一方、OverbookingSafe.tla（8082）は ReadEvent → CheckAndCommit の CAS で WithinAllowedLimit を維持します。',
+          '200件バースト (5:95) または同名2並列を実行すると、8081 (OverbookingBug.tla) の不変条件破綻と 8082 (OverbookingSafe.tla) の厳密ガードを並べて確認できます。',
         specs: ['OverbookingBug.tla', 'OverbookingSafe.tla'],
         action: { kind: 'none', badgeLabel: null },
       };
@@ -152,34 +159,29 @@ function buildIdleNarrative(viewMode: ViewMode): LabNarrative {
 function buildSingleTargetNarrative(
   target: BackendTarget,
   event: EventDetail,
-  burst: BurstSummary | null,
-  observedCapacityConflict: boolean,
+  simulation: SimulationResult | null,
+  doubleSubmit: DoubleSubmitSummary | null,
 ): LabNarrative {
-  const status = deriveEventStatus(event);
   const occupied = Math.max(event.reservedCount, event.actualReservationCount);
-  const overflow = computeOverflowCount(event);
 
   if (target === 'naive') {
-    if (status === 'overbooked') {
-      const spanText = burst !== null ? `（所要 ${formatDurationMs(burst.totalDurationMs)}）` : '';
-      const confirmedCount = burst?.confirmed ?? occupied;
+    const violationParts = formatNaiveViolations(event);
+    if (violationParts.length > 0) {
+      const spanText =
+        simulation !== null ? `（所要 ${formatDurationMs(simulation.totalDurationMs)}）` : '';
       return {
         phase: 'single',
         target: 'naive',
         tone: 'danger',
         eyebrow: 'インシデント診断 · 8081 ガードなし',
-        headline: `8081 は上限 ${event.maxAllowed} を +${overflow} 件超過`,
+        headline: `8081 は ${violationParts.join('・')}（${occupied} / ${event.maxAllowed}）`,
         diagnosis:
-          `直近の実行${spanText}で ${confirmedCount} 件が確定し、DB実件数 ${event.actualReservationCount} 件・v${event.version} のまま上限 ${event.maxAllowed} を突破しました。OverbookingBug.tla の反例と同じく、CheckCapacity と CommitReservation の 50ms 窓で同時要求が同じ空き枠を参照しています。`,
+          `ガードなし（8081）は直近の実行${spanText}で ${violationParts.join('、')} を発生させました。OverbookingBug.tla の反例と同じく、ロックなしの TOCTOU 更新と UNIQUE 制約欠落により正式枠 ${event.capacity}・上限 ${event.maxAllowed}・同名重複禁止が破綻しています。`,
         specs: ['OverbookingBug.tla'],
         action: { kind: 'none', badgeLabel: null },
       };
     }
 
-    const conflictText =
-      burst !== null && burst.conflicts > 0
-        ? `（409 拒否 ${burst.conflicts} 件）`
-        : '';
     return {
       phase: 'single',
       target: 'naive',
@@ -187,26 +189,44 @@ function buildSingleTargetNarrative(
       eyebrow: '実行サマリー · 8081 ガードなし',
       headline: `8081 は現在 ${occupied} / ${event.maxAllowed}（逐次実行では上限内）`,
       diagnosis:
-        `逐次リクエスト${conflictText}では上限チェックが順に働くため超過しませんが、ロックを持たないため同時到着には無防備です。同時10件アタックを送ると 50ms の TOCTOU 窓による上限超過を確認できます。`,
+        '逐次リクエストでは破綻しませんが、ロックも UNIQUE 制約も持たないため 200件バースト (5:95) や同名2並列で不変条件違反が露呈します。',
       specs: ['OverbookingBug.tla'],
       action: { kind: 'none', badgeLabel: null },
     };
   }
 
-  const lockConflicts = burst?.lockConflicts ?? 0;
-  const capacityConflicts = burst?.capacityConflicts ?? 0;
-  const spanText = burst !== null ? `（所要 ${formatDurationMs(burst.totalDurationMs)}）` : '';
-  const action = buildGuardedAction(event, burst, observedCapacityConflict);
+  const action = buildGuardedAction(event);
+  if (simulation !== null) {
+    const totalRejected =
+      simulation.premiumSummary.capacityRejected +
+      simulation.premiumSummary.duplicateRejected +
+      simulation.premiumSummary.conflictRejected +
+      simulation.standardSummary.capacityRejected +
+      simulation.standardSummary.duplicateRejected +
+      simulation.standardSummary.conflictRejected;
 
-  if (status === 'full') {
     return {
       phase: 'single',
       target: 'guarded',
       tone: 'safe',
       eyebrow: '不変条件検証 · 8082 ガードあり',
-      headline: `8082 は上限 ${event.maxAllowed} で停止（v0 → v${event.version}・超過ゼロ）`,
+      headline: `8082 は ${occupied} / ${event.maxAllowed} で全不変条件を維持（最大追い越し ${simulation.maxOvertakesObserved} / ${MAX_OVERTAKES_LIMIT}）`,
       diagnosis:
-        `CAS 更新により ${occupied} / ${event.maxAllowed} 件（v0 → v${event.version}）で確定し${spanText}、OPTIMISTIC_LOCK_CONFLICT ${lockConflicts} 件・EVENT_CAPACITY_EXCEEDED ${capacityConflicts} 件を RFC 9457 (409) で拒否しました。OverbookingSafe.tla の WithinAllowedLimit を維持しています。`,
+        `所要 ${formatDurationMs(simulation.totalDurationMs)}・CAS リトライ ${simulation.totalCasRetries} 回で PREMIUM ${event.premiumConfirmedCount} 件・STANDARD ${event.standardConfirmedCount} 件を確定し、${totalRejected} 件を 409 で遮断しました。OverbookingSafe.tla の全不変条件（上限・予備枠・重複禁止・K=${MAX_OVERTAKES_LIMIT}）を維持しています。`,
+      specs: ['OverbookingSafe.tla'],
+      action,
+    };
+  }
+
+  if (doubleSubmit !== null) {
+    return {
+      phase: 'single',
+      target: 'guarded',
+      tone: 'safe',
+      eyebrow: '重複ガード検証 · 8082 ガードあり',
+      headline: `8082 は同名2並列を ${doubleSubmit.confirmed} 件確定・重複 409 ${doubleSubmit.duplicates} 件で遮断`,
+      diagnosis:
+        `UNIQUE(event_id, guest_name) と前後空白の正規化により、${doubleSubmit.guestName} の同時二重送信を 1 件に抑え、2 件目を DUPLICATE_RESERVATION (409) で拒否しました。`,
       specs: ['OverbookingSafe.tla'],
       action,
     };
@@ -217,114 +237,142 @@ function buildSingleTargetNarrative(
     target: 'guarded',
     tone: 'safe',
     eyebrow: '不変条件検証 · 8082 ガードあり',
-    headline: `8082 は ${occupied} / ${event.maxAllowed} で上限維持（v0 → v${event.version}）`,
+    headline: `8082 は ${occupied} / ${event.maxAllowed} で全不変条件を維持（v${event.version}）`,
     diagnosis:
-      `同時要求の衝突で OPTIMISTIC_LOCK_CONFLICT が ${lockConflicts} 件、EVENT_CAPACITY_EXCEEDED が ${capacityConflicts} 件発生し${spanText}、Version は v0 → v${event.version} へ進みました。残り ${event.maxAllowed - occupied} 枠を埋めるリトライ波を送ると、満席ガード（EVENT_CAPACITY_EXCEEDED）の発動まで確認できます。`,
+      `PREMIUM ${event.premiumConfirmedCount} 件・STANDARD ${event.standardConfirmedCount} 件が確定し、重複 0 名・予備枠侵入 0 件を維持しています。`,
     specs: ['OverbookingSafe.tla'],
     action,
   };
 }
 
 export function buildLabNarrative(input: LabNarrativeInput): LabNarrative {
-  const observedCapacityConflict = input.guardedObservedCapacityConflict ?? false;
-
   if (input.viewMode === 'naive') {
-    if (input.naiveEvent === null || !isExercised(input.naiveEvent, input.naiveBurst)) {
+    if (
+      input.naiveEvent === null ||
+      !isExercised(input.naiveEvent, input.naiveSimulation, input.naiveDoubleSubmit)
+    ) {
       return buildIdleNarrative('naive');
     }
-    return buildSingleTargetNarrative('naive', input.naiveEvent, input.naiveBurst, false);
+    return buildSingleTargetNarrative(
+      'naive',
+      input.naiveEvent,
+      input.naiveSimulation,
+      input.naiveDoubleSubmit,
+    );
   }
 
   if (input.viewMode === 'guarded') {
-    if (input.guardedEvent === null || !isExercised(input.guardedEvent, input.guardedBurst)) {
+    if (
+      input.guardedEvent === null ||
+      !isExercised(input.guardedEvent, input.guardedSimulation, input.guardedDoubleSubmit)
+    ) {
       return buildIdleNarrative('guarded');
     }
     return buildSingleTargetNarrative(
       'guarded',
       input.guardedEvent,
-      input.guardedBurst,
-      observedCapacityConflict,
+      input.guardedSimulation,
+      input.guardedDoubleSubmit,
     );
   }
 
-  const naiveExercised = isExercised(input.naiveEvent, input.naiveBurst);
-  const guardedExercised = isExercised(input.guardedEvent, input.guardedBurst);
+  const naiveExercised = isExercised(
+    input.naiveEvent,
+    input.naiveSimulation,
+    input.naiveDoubleSubmit,
+  );
+  const guardedExercised = isExercised(
+    input.guardedEvent,
+    input.guardedSimulation,
+    input.guardedDoubleSubmit,
+  );
 
   if (!naiveExercised && !guardedExercised) {
     return buildIdleNarrative('compare');
   }
 
   if (naiveExercised && !guardedExercised && input.naiveEvent !== null) {
-    return buildSingleTargetNarrative('naive', input.naiveEvent, input.naiveBurst, false);
+    return buildSingleTargetNarrative(
+      'naive',
+      input.naiveEvent,
+      input.naiveSimulation,
+      input.naiveDoubleSubmit,
+    );
   }
 
   if (!naiveExercised && guardedExercised && input.guardedEvent !== null) {
     return buildSingleTargetNarrative(
       'guarded',
       input.guardedEvent,
-      input.guardedBurst,
-      observedCapacityConflict,
+      input.guardedSimulation,
+      input.guardedDoubleSubmit,
     );
   }
 
   if (input.naiveEvent !== null && input.guardedEvent !== null) {
-    const naiveStatus = deriveEventStatus(input.naiveEvent);
-    const guardedStatus = deriveEventStatus(input.guardedEvent);
+    const naiveViolations = formatNaiveViolations(input.naiveEvent);
+    const guardedViolated = hasInvariantViolation(input.guardedEvent);
+    const guardedOccupied = Math.max(
+      input.guardedEvent.reservedCount,
+      input.guardedEvent.actualReservationCount,
+    );
 
-    if (naiveStatus === 'overbooked' && guardedStatus !== 'overbooked') {
-      const overflow = computeOverflowCount(input.naiveEvent);
-      const naiveConfirmed = input.naiveBurst?.confirmed ?? input.naiveEvent.reservedCount;
+    if (naiveViolations.length > 0 && !guardedViolated) {
+      const headline = `8081 は ${naiveViolations.join('・')} · 8082 は ${guardedOccupied} / ${input.guardedEvent.maxAllowed} で全不変条件を維持`;
       const naiveSpan =
-        input.naiveBurst !== null
-          ? `${formatDurationMs(input.naiveBurst.totalDurationMs)} 以内に `
+        input.naiveSimulation !== null
+          ? `（所要 ${formatDurationMs(input.naiveSimulation.totalDurationMs)}）`
           : '';
-      const guardedClause =
-        input.guardedBurst !== null
-          ? `CAS で v0 → v${input.guardedEvent.version} と更新しつつ OPTIMISTIC_LOCK_CONFLICT ${input.guardedBurst.lockConflicts} 件・EVENT_CAPACITY_EXCEEDED ${input.guardedBurst.capacityConflicts} 件を 409 で遮断し、上限内に抑えています。`
-          : `CAS で v0 → v${input.guardedEvent.version} と更新し、上限内に抑えています。`;
-      const guardedOccupied = Math.max(
-        input.guardedEvent.reservedCount,
-        input.guardedEvent.actualReservationCount,
-      );
+      const guardedDetail =
+        input.guardedSimulation !== null
+          ? `所要 ${formatDurationMs(input.guardedSimulation.totalDurationMs)}・最大追い越し ${input.guardedSimulation.maxOvertakesObserved} / ${MAX_OVERTAKES_LIMIT}・CAS リトライ ${input.guardedSimulation.totalCasRetries} 回で PREMIUM ${input.guardedEvent.premiumConfirmedCount} 件・STANDARD ${input.guardedEvent.standardConfirmedCount} 件を安全に確定しました。`
+          : input.guardedDoubleSubmit !== null
+            ? `同名2並列を ${input.guardedDoubleSubmit.confirmed} 件確定・重複 409 ${input.guardedDoubleSubmit.duplicates} 件で遮断しました。`
+            : `重複 0 名・予備枠侵入 0 件のまま v${input.guardedEvent.version} を維持しています。`;
 
       return {
         phase: 'diverged',
         tone: 'diverged',
         eyebrow: '並列比較診断 · 分岐を確認',
-        headline: `8081 は +${overflow} 件超過 · 8082 は ${guardedOccupied} / ${input.guardedEvent.maxAllowed} で上限維持`,
-        diagnosis:
-          `ガードなし（8081）は ${naiveSpan}${naiveConfirmed} 件すべてを確定し上限 ${input.naiveEvent.maxAllowed} 件を ${overflow} 件超過しました。ガードあり（8082）は ${guardedClause}`,
+        headline,
+        diagnosis: `ガードなし（8081）は${naiveSpan} ${naiveViolations.join('、')} を発生させた一方、ガードあり（8082）は ${guardedDetail}`,
         specs: ['OverbookingBug.tla', 'OverbookingSafe.tla'],
-        action: buildGuardedAction(
-          input.guardedEvent,
-          input.guardedBurst,
-          observedCapacityConflict,
-        ),
+        action: buildGuardedAction(input.guardedEvent),
       };
     }
 
-    if (input.guardedBurst !== null) {
+    if (input.guardedSimulation !== null || input.guardedDoubleSubmit !== null) {
       return buildSingleTargetNarrative(
         'guarded',
         input.guardedEvent,
-        input.guardedBurst,
-        observedCapacityConflict,
+        input.guardedSimulation,
+        input.guardedDoubleSubmit,
       );
     }
 
-    return buildSingleTargetNarrative('naive', input.naiveEvent, input.naiveBurst, false);
+    return buildSingleTargetNarrative(
+      'naive',
+      input.naiveEvent,
+      input.naiveSimulation,
+      input.naiveDoubleSubmit,
+    );
   }
 
   if (input.naiveEvent !== null) {
-    return buildSingleTargetNarrative('naive', input.naiveEvent, input.naiveBurst, false);
+    return buildSingleTargetNarrative(
+      'naive',
+      input.naiveEvent,
+      input.naiveSimulation,
+      input.naiveDoubleSubmit,
+    );
   }
 
   if (input.guardedEvent !== null) {
     return buildSingleTargetNarrative(
       'guarded',
       input.guardedEvent,
-      input.guardedBurst,
-      observedCapacityConflict,
+      input.guardedSimulation,
+      input.guardedDoubleSubmit,
     );
   }
 

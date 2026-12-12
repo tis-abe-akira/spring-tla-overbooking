@@ -1,15 +1,22 @@
 import {
   BACKENDS,
+  DEFAULT_DOUBLE_SUBMIT_GUEST,
   DEFAULT_EVENT_ID,
-  roundMs,
-  summarizeBurst,
+  DEFAULT_SIMULATION_PAYLOAD,
+  isApplicantTier,
+  isSimulationOutcome,
+  type ApplicantTier,
   type BackendTarget,
-  type BurstAttemptResult,
-  type BurstSummary,
+  type DoubleSubmitSummary,
   type EventDetail,
   type ProblemDetailInfo,
   type ReservationConfirmation,
   type ReservationItem,
+  type SimulationAttempt,
+  type SimulationOutcome,
+  type SimulationRequestPayload,
+  type SimulationResult,
+  type TierSummary,
 } from '../lib/overbooking';
 
 export class ApiError extends Error {
@@ -49,10 +56,37 @@ function readNumber(obj: Record<string, unknown>, key: string): number {
   return value;
 }
 
+function readOptionalNumber(obj: Record<string, unknown>, key: string): number | null {
+  const value = obj[key];
+  if (value === undefined || value === null) {
+    return null;
+  }
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    throw new ApiError(`Expected finite number or null for "${key}" in API response`, null);
+  }
+  return value;
+}
+
 function readBoolean(obj: Record<string, unknown>, key: string): boolean {
   const value = obj[key];
   if (typeof value !== 'boolean') {
     throw new ApiError(`Expected boolean for "${key}" in API response`, null);
+  }
+  return value;
+}
+
+function readTier(obj: Record<string, unknown>, key: string): ApplicantTier {
+  const value = obj[key];
+  if (!isApplicantTier(value)) {
+    throw new ApiError(`Expected ApplicantTier ("STANDARD" | "PREMIUM") for "${key}"`, null);
+  }
+  return value;
+}
+
+function readOutcome(obj: Record<string, unknown>, key: string): SimulationOutcome {
+  const value = obj[key];
+  if (!isSimulationOutcome(value)) {
+    throw new ApiError(`Expected SimulationOutcome for "${key}"`, null);
   }
   return value;
 }
@@ -65,6 +99,7 @@ export function parseReservationItem(raw: unknown): ReservationItem {
     id: readNumber(raw, 'id'),
     eventId: readNumber(raw, 'eventId'),
     guestName: readString(raw, 'guestName'),
+    tier: readTier(raw, 'tier'),
     createdAt: readString(raw, 'createdAt'),
   };
 }
@@ -89,6 +124,10 @@ export function parseEventDetail(raw: unknown): EventDetail {
     version: readNumber(raw, 'version'),
     overbooked: readBoolean(raw, 'overbooked'),
     countConsistent: readBoolean(raw, 'countConsistent'),
+    standardConfirmedCount: readNumber(raw, 'standardConfirmedCount'),
+    premiumConfirmedCount: readNumber(raw, 'premiumConfirmedCount'),
+    duplicateGuestCount: readNumber(raw, 'duplicateGuestCount'),
+    bufferViolationsCount: readNumber(raw, 'bufferViolationsCount'),
     reservations: rawReservations.map(parseReservationItem),
   };
 }
@@ -97,13 +136,80 @@ export function parseReservationConfirmation(raw: unknown): ReservationConfirmat
   if (!isRecord(raw)) {
     throw new ApiError('Invalid reservation confirmation payload', null);
   }
+  const overtakenCount = readOptionalNumber(raw, 'overtakenCount');
+  const casRetries = readOptionalNumber(raw, 'casRetries');
+  const queueWaitMs = readOptionalNumber(raw, 'queueWaitMs');
+
   return {
     id: readNumber(raw, 'id'),
     eventId: readNumber(raw, 'eventId'),
     guestName: readString(raw, 'guestName'),
+    tier: readTier(raw, 'tier'),
     createdAt: readString(raw, 'createdAt'),
     reservedCount: readNumber(raw, 'reservedCount'),
     version: readNumber(raw, 'version'),
+    ...(overtakenCount !== null ? { overtakenCount } : {}),
+    ...(casRetries !== null ? { casRetries } : {}),
+    ...(queueWaitMs !== null ? { queueWaitMs } : {}),
+  };
+}
+
+export function parseTierSummary(raw: unknown): TierSummary {
+  if (!isRecord(raw)) {
+    throw new ApiError('Invalid tier summary payload', null);
+  }
+  return {
+    total: readNumber(raw, 'total'),
+    confirmed: readNumber(raw, 'confirmed'),
+    duplicateRejected: readNumber(raw, 'duplicateRejected'),
+    capacityRejected: readNumber(raw, 'capacityRejected'),
+    conflictRejected: readNumber(raw, 'conflictRejected'),
+    avgWaitMs: readNumber(raw, 'avgWaitMs'),
+  };
+}
+
+export function parseSimulationAttempt(raw: unknown): SimulationAttempt {
+  if (!isRecord(raw)) {
+    throw new ApiError('Invalid simulation attempt payload', null);
+  }
+  return {
+    requestIndex: readNumber(raw, 'requestIndex'),
+    guestName: readString(raw, 'guestName'),
+    tier: readTier(raw, 'tier'),
+    outcome: readOutcome(raw, 'outcome'),
+    httpStatus: readNumber(raw, 'httpStatus'),
+    errorCode: readOptionalString(raw, 'errorCode'),
+    reservationId: readOptionalNumber(raw, 'reservationId'),
+    overtakenCount: readNumber(raw, 'overtakenCount'),
+    casRetries: readNumber(raw, 'casRetries'),
+    queueWaitMs: readNumber(raw, 'queueWaitMs'),
+    durationMs: readNumber(raw, 'durationMs'),
+    detail: readOptionalString(raw, 'detail'),
+  };
+}
+
+export function parseSimulationResult(raw: unknown): SimulationResult {
+  if (!isRecord(raw)) {
+    throw new ApiError('Invalid simulation result payload', null);
+  }
+  const rawAttempts = raw['attempts'];
+  if (!Array.isArray(rawAttempts)) {
+    throw new ApiError('Expected array for "attempts" in simulation result', null);
+  }
+
+  return {
+    eventId: readNumber(raw, 'eventId'),
+    totalRequests: readNumber(raw, 'totalRequests'),
+    premiumRequests: readNumber(raw, 'premiumRequests'),
+    standardRequests: readNumber(raw, 'standardRequests'),
+    duplicatePairs: readNumber(raw, 'duplicatePairs'),
+    totalDurationMs: readNumber(raw, 'totalDurationMs'),
+    maxOvertakesObserved: readNumber(raw, 'maxOvertakesObserved'),
+    totalCasRetries: readNumber(raw, 'totalCasRetries'),
+    premiumSummary: parseTierSummary(raw['premiumSummary']),
+    standardSummary: parseTierSummary(raw['standardSummary']),
+    event: parseEventDetail(raw['event']),
+    attempts: rawAttempts.map(parseSimulationAttempt),
   };
 }
 
@@ -119,6 +225,7 @@ export function parseProblemDetail(
       detail: fallbackTitle,
       type: 'about:blank',
       errorCode: null,
+      messageKey: null,
     };
   }
 
@@ -134,6 +241,7 @@ export function parseProblemDetail(
     title;
   const type = readOptionalString(raw, 'type') ?? 'about:blank';
   const errorCode = readOptionalString(raw, 'errorCode');
+  const messageKey = readOptionalString(raw, 'messageKey');
 
   return {
     status,
@@ -141,6 +249,7 @@ export function parseProblemDetail(
     detail,
     type,
     errorCode,
+    messageKey,
   };
 }
 
@@ -169,13 +278,14 @@ function isLocalLoopbackBrowser(): boolean {
   return host === 'localhost' || host === '127.0.0.1';
 }
 
-function buildBurstUrl(target: BackendTarget, eventId: number, requestIndex: number): string {
+function buildConcurrentReservationUrl(
+  target: BackendTarget,
+  eventId: number,
+  requestIndex: number,
+): string {
   if (!isLocalLoopbackBrowser()) {
     return buildUrl(target, `/events/${eventId}/reservations`);
   }
-  // Browsers cap HTTP/1.1 to 6 concurrent connections per origin, which would
-  // serialize a 10-request burst into 6+4 and mask the naive TOCTOU race against
-  // maxAllowed=6. Splitting across localhost and 127.0.0.1 gives 12 parallel slots.
   const host = requestIndex % 2 === 0 ? 'localhost' : '127.0.0.1';
   const port = BACKENDS[target].port;
   return `http://${host}:${port}/api/events/${eventId}/reservations`;
@@ -202,6 +312,7 @@ export async function createReservation(
   target: BackendTarget,
   eventId: number,
   guestName: string,
+  tier: ApplicantTier = 'STANDARD',
 ): Promise<ReservationConfirmation> {
   const response = await fetch(buildUrl(target, `/events/${eventId}/reservations`), {
     method: 'POST',
@@ -209,7 +320,7 @@ export async function createReservation(
       'Content-Type': 'application/json',
       Accept: 'application/json, application/problem+json',
     },
-    body: JSON.stringify({ guestName }),
+    body: JSON.stringify({ guestName, tier }),
   });
   const payload = await readJsonSafe(response);
 
@@ -239,60 +350,65 @@ export async function resetEvent(
   return parseEventDetail(payload);
 }
 
-export interface ConcurrentBurstOptions {
-  readonly guestPrefix?: string;
-}
-
-export async function runConcurrentBurst(
+export async function runSimulation(
   target: BackendTarget,
   eventId: number = DEFAULT_EVENT_ID,
-  count: number = 10,
-  options: ConcurrentBurstOptions = {},
-): Promise<BurstSummary> {
-  const prefix = options.guestPrefix ?? 'Guest';
-  const startedAt = new Date().toISOString();
-  const burstOrigin = performance.now();
-  const guestNames = Array.from(
-    { length: count },
-    (_, index) => `${prefix}-${String(index + 1).padStart(2, '0')}`,
-  );
+  payload: SimulationRequestPayload = DEFAULT_SIMULATION_PAYLOAD,
+): Promise<SimulationResult> {
+  const response = await fetch(buildUrl(target, `/events/${eventId}/simulate`), {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json, application/problem+json',
+    },
+    body: JSON.stringify(payload),
+  });
+  const responseBody = await readJsonSafe(response);
 
-  const attempts = await Promise.all(
-    guestNames.map(async (guestName, index): Promise<BurstAttemptResult> => {
-      const requestIndex = index + 1;
-      const startedAtMs = roundMs(performance.now() - burstOrigin);
+  if (!response.ok) {
+    const problem = parseProblemDetail(
+      responseBody,
+      response.status,
+      response.statusText || 'Simulation failed',
+    );
+    throw new ApiError(problem.detail, response.status, problem);
+  }
 
-      const finishTiming = () => {
-        const rawEnd = roundMs(performance.now() - burstOrigin);
-        const finishedAtMs = Math.max(startedAtMs, rawEnd);
-        return {
-          requestIndex,
-          startedAtMs,
-          finishedAtMs,
-          durationMs: roundMs(finishedAtMs - startedAtMs),
-        };
-      };
+  return parseSimulationResult(responseBody);
+}
 
+export async function runDoubleSubmit(
+  target: BackendTarget,
+  eventId: number = DEFAULT_EVENT_ID,
+  guestName: string = DEFAULT_DOUBLE_SUBMIT_GUEST,
+  tier: ApplicantTier = 'STANDARD',
+): Promise<DoubleSubmitSummary> {
+  const normalizedName = guestName.trim() || DEFAULT_DOUBLE_SUBMIT_GUEST;
+  const variants = [normalizedName, `  ${normalizedName}  `] as const;
+
+  let confirmed = 0;
+  let duplicates = 0;
+  let otherConflicts = 0;
+  let errors = 0;
+  let sampleProblem: ProblemDetailInfo | null = null;
+
+  await Promise.all(
+    variants.map(async (variantName, index) => {
       try {
-        const response = await fetch(buildBurstUrl(target, eventId, index), {
+        const response = await fetch(buildConcurrentReservationUrl(target, eventId, index), {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
             Accept: 'application/json, application/problem+json',
           },
-          body: JSON.stringify({ guestName }),
+          body: JSON.stringify({ guestName: variantName, tier }),
         });
         const payload = await readJsonSafe(response);
-        const timing = finishTiming();
 
         if (response.ok) {
-          return {
-            kind: 'confirmed',
-            ...timing,
-            guestName,
-            status: response.status,
-            reservation: parseReservationConfirmation(payload),
-          };
+          parseReservationConfirmation(payload);
+          confirmed += 1;
+          return;
         }
 
         const problem = parseProblemDetail(
@@ -301,43 +417,31 @@ export async function runConcurrentBurst(
           response.statusText || `HTTP ${response.status}`,
         );
         if (response.status === 409) {
-          return {
-            kind: 'conflict',
-            ...timing,
-            guestName,
-            status: response.status,
-            problem,
-          };
+          if (sampleProblem === null) {
+            sampleProblem = problem;
+          }
+          if (problem.errorCode === 'DUPLICATE_RESERVATION') {
+            duplicates += 1;
+          } else {
+            otherConflicts += 1;
+          }
+          return;
         }
 
-        return {
-          kind: 'error',
-          ...timing,
-          guestName,
-          status: response.status,
-          message: problem.detail,
-        };
-      } catch (error) {
-        const timing = finishTiming();
-        const message = error instanceof Error ? error.message : 'Network error';
-        return {
-          kind: 'error',
-          ...timing,
-          guestName,
-          status: null,
-          message,
-        };
+        errors += 1;
+      } catch {
+        errors += 1;
       }
     }),
   );
 
-  return summarizeBurst(startedAt, attempts);
-}
-
-export function runRetryWave(
-  target: BackendTarget,
-  eventId: number = DEFAULT_EVENT_ID,
-  count: number = 4,
-): Promise<BurstSummary> {
-  return runConcurrentBurst(target, eventId, count, { guestPrefix: 'Retry' });
+  return {
+    guestName: normalizedName,
+    tier,
+    confirmed,
+    duplicates,
+    otherConflicts,
+    errors,
+    sampleProblem,
+  };
 }
