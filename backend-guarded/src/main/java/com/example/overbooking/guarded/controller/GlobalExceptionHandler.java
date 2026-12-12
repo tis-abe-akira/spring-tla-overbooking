@@ -49,12 +49,13 @@ public class GlobalExceptionHandler {
         String detail = messageSource.getMessage(errorCode.detailKey(), messageArgs, fallbackDetail, locale);
 
         log.atLevel(errorCode.logLevel())
-                .log(
-                        "problem_detail errorCode={} status={} messageKey={} locale={}",
-                        errorCode.code(),
-                        errorCode.httpStatus().value(),
-                        errorCode.messageKey(),
-                        locale);
+                .addKeyValue("event", "problem_detail_returned")
+                .addKeyValue("httpStatus", errorCode.httpStatus().value())
+                .addKeyValue("errorCode", errorCode.code())
+                .addKeyValue("messageKey", errorCode.messageKey())
+                .addKeyValue("problemType", errorCode.problemType().toString())
+                .addKeyValue("locale", locale.toLanguageTag())
+                .log("Returned RFC 9457 ProblemDetail");
 
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(errorCode.httpStatus(), detail);
         problem.setType(errorCode.problemType());

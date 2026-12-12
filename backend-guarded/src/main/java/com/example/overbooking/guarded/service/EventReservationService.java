@@ -11,7 +11,9 @@ import com.example.overbooking.guarded.repository.EventRepository;
 import com.example.overbooking.guarded.repository.ReservationRepository;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Random;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
@@ -20,6 +22,8 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
+import org.slf4j.event.Level;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -70,7 +74,7 @@ public class EventReservationService {
     }
 
     public ReservationConfirmation reserve(long eventId, String guestName, ApplicantTier tier) {
-        ReserveExecution execution = executeReserve(eventId, guestName, tier);
+        ReserveExecution execution = executeReserve(eventId, guestName, tier, true);
         return switch (execution) {
             case ReserveExecution.Succeeded succeeded -> succeeded.confirmation();
             case ReserveExecution.Failed failed -> throw failed.exception();
@@ -86,6 +90,7 @@ public class EventReservationService {
 
         List<WorkloadItem> workload = buildWorkload(spec);
         int totalRequests = workload.size();
+        Map<String, String> parentMdc = MDC.getCopyOfContextMap();
         CountDownLatch ready = new CountDownLatch(totalRequests);
         CountDownLatch start = new CountDownLatch(1);
         long burstStartNanos = System.nanoTime();
@@ -96,7 +101,8 @@ public class EventReservationService {
             for (int i = 0; i < totalRequests; i++) {
                 int requestIndex = i + 1;
                 WorkloadItem item = workload.get(i);
-                futures.add(executor.submit(() -> executeSimulatedRequest(eventId, requestIndex, item, ready, start)));
+                futures.add(executor.submit(
+                        () -> executeSimulatedRequest(eventId, requestIndex, item, ready, start, parentMdc)));
             }
             ready.await();
             start.countDown();
@@ -132,17 +138,26 @@ public class EventReservationService {
         int totalCasRetries =
                 attempts.stream().mapToInt(SimulationAttempt::casRetries).sum();
 
-        log.info(
-                "simulation_completed eventId={} totalRequests={} confirmed={} full={} duplicate={} conflict={} maxOvertakes={} totalCasRetries={} totalDurationMs={}",
-                eventId,
-                totalRequests,
-                confirmedCount,
-                capacityRejectedCount,
-                duplicateRejectedCount,
-                conflictRejectedCount,
-                maxOvertakesObserved,
-                totalCasRetries,
-                totalDurationMs);
+        log.atInfo()
+                .addKeyValue("event", "simulation_completed")
+                .addKeyValue("eventId", eventId)
+                .addKeyValue("totalRequests", totalRequests)
+                .addKeyValue("premiumRequests", premiumSummary.total())
+                .addKeyValue("standardRequests", standardSummary.total())
+                .addKeyValue("confirmed", confirmedCount)
+                .addKeyValue("full", capacityRejectedCount)
+                .addKeyValue("duplicate", duplicateRejectedCount)
+                .addKeyValue("conflict", conflictRejectedCount)
+                .addKeyValue("maxOvertakes", maxOvertakesObserved)
+                .addKeyValue("totalCasRetries", totalCasRetries)
+                .addKeyValue("totalDurationMs", totalDurationMs)
+                .addKeyValue("overbooked", eventAfter.event().isOverbooked())
+                .addKeyValue("duplicateGuests", OverbookingPolicy.countDuplicateGuests(eventAfter.reservations()))
+                .addKeyValue(
+                        "bufferViolations",
+                        OverbookingPolicy.countBufferViolations(
+                                eventAfter.event().capacity(), eventAfter.reservations()))
+                .log("Burst simulation completed");
 
         return new SimulationResult(
                 eventId,
@@ -166,10 +181,15 @@ public class EventReservationService {
         eventRepository.reset(eventId);
         EventState resetState =
                 eventRepository.findById(eventId).orElseThrow(() -> new EventNotFoundException(eventId));
+        log.atInfo()
+                .addKeyValue("event", "event_reset")
+                .addKeyValue("eventId", eventId)
+                .log("Event reset");
         return new EventDetail(resetState, List.of());
     }
 
-    private ReserveExecution executeReserve(long eventId, String guestName, ApplicantTier tier) {
+    private ReserveExecution executeReserve(
+            long eventId, String guestName, ApplicantTier tier, boolean perRequestInfo) {
         String normalizedGuestName = OverbookingPolicy.normalizeGuestName(guestName);
         int overtakenCount = 0;
         long totalWaitMs = 0L;
@@ -179,6 +199,8 @@ public class EventReservationService {
         try {
             permit = acquirePermit(eventId, tier, 0, false);
         } catch (DomainException ex) {
+            logReservationRejected(
+                    perRequestInfo, eventId, normalizedGuestName, tier, ex, overtakenCount, casRetries, totalWaitMs);
             return new ReserveExecution.Failed(ex, overtakenCount, casRetries, totalWaitMs);
         }
         overtakenCount = permit.overtakenCount();
@@ -189,12 +211,12 @@ public class EventReservationService {
             try {
                 attempt = reservationCommitter.tryCommit(eventId, normalizedGuestName, tier);
             } catch (DomainException ex) {
-                log.debug(
-                        "reservation_rejected eventId={} guest={} tier={} errorCode={} overtaken={} casRetries={} waitMs={}",
+                logReservationRejected(
+                        perRequestInfo,
                         eventId,
                         normalizedGuestName,
                         tier,
-                        ex.getErrorCode().code(),
+                        ex,
                         overtakenCount,
                         casRetries,
                         totalWaitMs);
@@ -206,11 +228,10 @@ public class EventReservationService {
             switch (attempt) {
                 case ReservationCommitter.CommitAttempt.Confirmed confirmed -> {
                     ReservationRecord saved = confirmed.reservation();
-                    log.debug(
-                            "reservation_confirmed eventId={} guest={} tier={} reservedCount={} version={} overtaken={} casRetries={} waitMs={}",
+                    logReservationConfirmed(
+                            perRequestInfo,
                             eventId,
-                            saved.guestName(),
-                            saved.tier(),
+                            saved,
                             confirmed.reservedCount(),
                             confirmed.version(),
                             overtakenCount,
@@ -231,11 +252,17 @@ public class EventReservationService {
                 case ReservationCommitter.CommitAttempt.CasConflict conflict -> {
                     casRetries++;
                     if (casRetries > maxCasRetries) {
-                        return new ReserveExecution.Failed(
-                                new OptimisticLockConflictException(eventId, conflict.expectedVersion()),
+                        DomainException ex = new OptimisticLockConflictException(eventId, conflict.expectedVersion());
+                        logReservationRejected(
+                                perRequestInfo,
+                                eventId,
+                                normalizedGuestName,
+                                tier,
+                                ex,
                                 overtakenCount,
                                 casRetries,
                                 totalWaitMs);
+                        return new ReserveExecution.Failed(ex, overtakenCount, casRetries, totalWaitMs);
                     }
                     try {
                         PriorityAdmissionQueue.AdmissionPermit retryPermit =
@@ -243,11 +270,69 @@ public class EventReservationService {
                         overtakenCount = retryPermit.overtakenCount();
                         totalWaitMs += retryPermit.waitMs();
                     } catch (DomainException ex) {
+                        logReservationRejected(
+                                perRequestInfo,
+                                eventId,
+                                normalizedGuestName,
+                                tier,
+                                ex,
+                                overtakenCount,
+                                casRetries,
+                                totalWaitMs);
                         return new ReserveExecution.Failed(ex, overtakenCount, casRetries, totalWaitMs);
                     }
                 }
             }
         }
+    }
+
+    private void logReservationConfirmed(
+            boolean perRequestInfo,
+            long eventId,
+            ReservationRecord saved,
+            int reservedCount,
+            long version,
+            int overtakenCount,
+            int casRetries,
+            long queueWaitMs) {
+        log.atLevel(perRequestInfo ? Level.INFO : Level.DEBUG)
+                .addKeyValue("event", "reservation_confirmed")
+                .addKeyValue("eventId", eventId)
+                .addKeyValue("reservationId", saved.id())
+                .addKeyValue("guestName", saved.guestName())
+                .addKeyValue("tier", saved.tier().name())
+                .addKeyValue("outcome", SimulationAttemptOutcome.CONFIRMED.name())
+                .addKeyValue("reservedCount", reservedCount)
+                .addKeyValue("version", version)
+                .addKeyValue("overtakenCount", overtakenCount)
+                .addKeyValue("casRetries", casRetries)
+                .addKeyValue("queueWaitMs", queueWaitMs)
+                .log("Reservation confirmed");
+    }
+
+    private void logReservationRejected(
+            boolean perRequestInfo,
+            long eventId,
+            String normalizedGuestName,
+            ApplicantTier tier,
+            DomainException ex,
+            int overtakenCount,
+            int casRetries,
+            long queueWaitMs) {
+        Level level = perRequestInfo ? ex.getErrorCode().logLevel() : Level.DEBUG;
+        log.atLevel(level)
+                .addKeyValue("event", "reservation_rejected")
+                .addKeyValue("eventId", eventId)
+                .addKeyValue("guestName", normalizedGuestName)
+                .addKeyValue("tier", tier.name())
+                .addKeyValue("outcome", classifyDomainException(ex).name())
+                .addKeyValue("errorCode", ex.getErrorCode().code())
+                .addKeyValue("messageKey", ex.getErrorCode().messageKey())
+                .addKeyValue("httpStatus", ex.getErrorCode().httpStatus().value())
+                .addKeyValue("overtakenCount", overtakenCount)
+                .addKeyValue("casRetries", casRetries)
+                .addKeyValue("queueWaitMs", queueWaitMs)
+                .log("Reservation rejected");
     }
 
     private PriorityAdmissionQueue.AdmissionPermit acquirePermit(
@@ -264,55 +349,72 @@ public class EventReservationService {
     }
 
     private SimulationAttempt executeSimulatedRequest(
-            long eventId, int requestIndex, WorkloadItem item, CountDownLatch ready, CountDownLatch start) {
-        ready.countDown();
+            long eventId,
+            int requestIndex,
+            WorkloadItem item,
+            CountDownLatch ready,
+            CountDownLatch start,
+            Map<String, String> parentMdc) {
+        Map<String, String> previousMdc = MDC.getCopyOfContextMap();
+        Map<String, String> childMdc = parentMdc == null ? new HashMap<>() : new HashMap<>(parentMdc);
+        childMdc.put("simulationIndex", String.valueOf(requestIndex));
+        MDC.setContextMap(childMdc);
         try {
-            start.await();
-        } catch (InterruptedException ex) {
-            Thread.currentThread().interrupt();
-            return errorAttempt(requestIndex, item, "Interrupted before burst start");
+            ready.countDown();
+            try {
+                start.await();
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                return errorAttempt(requestIndex, item, "Interrupted before burst start");
+            }
+            long startNanos = System.nanoTime();
+            ReserveExecution execution = executeReserve(eventId, item.guestName(), item.tier(), false);
+            long durationMs = (System.nanoTime() - startNanos) / 1_000_000L;
+            return switch (execution) {
+                case ReserveExecution.Succeeded succeeded -> {
+                    ReservationConfirmation confirmation = succeeded.confirmation();
+                    yield new SimulationAttempt(
+                            requestIndex,
+                            confirmation.guestName(),
+                            confirmation.tier(),
+                            SimulationAttemptOutcome.CONFIRMED,
+                            201,
+                            null,
+                            null,
+                            confirmation.id(),
+                            confirmation.reservedCount(),
+                            confirmation.version(),
+                            confirmation.overtakenCount(),
+                            confirmation.casRetries(),
+                            confirmation.queueWaitMs(),
+                            durationMs);
+                }
+                case ReserveExecution.Failed failed -> {
+                    DomainException ex = failed.exception();
+                    yield new SimulationAttempt(
+                            requestIndex,
+                            item.guestName(),
+                            item.tier(),
+                            classifyDomainException(ex),
+                            ex.getErrorCode().httpStatus().value(),
+                            ex.getErrorCode().code(),
+                            ex.getMessage(),
+                            null,
+                            null,
+                            null,
+                            failed.overtakenCount(),
+                            failed.casRetries(),
+                            failed.queueWaitMs(),
+                            durationMs);
+                }
+            };
+        } finally {
+            if (previousMdc == null) {
+                MDC.clear();
+            } else {
+                MDC.setContextMap(previousMdc);
+            }
         }
-        long startNanos = System.nanoTime();
-        ReserveExecution execution = executeReserve(eventId, item.guestName(), item.tier());
-        long durationMs = (System.nanoTime() - startNanos) / 1_000_000L;
-        return switch (execution) {
-            case ReserveExecution.Succeeded succeeded -> {
-                ReservationConfirmation confirmation = succeeded.confirmation();
-                yield new SimulationAttempt(
-                        requestIndex,
-                        confirmation.guestName(),
-                        confirmation.tier(),
-                        SimulationAttemptOutcome.CONFIRMED,
-                        201,
-                        null,
-                        null,
-                        confirmation.id(),
-                        confirmation.reservedCount(),
-                        confirmation.version(),
-                        confirmation.overtakenCount(),
-                        confirmation.casRetries(),
-                        confirmation.queueWaitMs(),
-                        durationMs);
-            }
-            case ReserveExecution.Failed failed -> {
-                DomainException ex = failed.exception();
-                yield new SimulationAttempt(
-                        requestIndex,
-                        item.guestName(),
-                        item.tier(),
-                        classifyDomainException(ex),
-                        ex.getErrorCode().httpStatus().value(),
-                        ex.getErrorCode().code(),
-                        ex.getMessage(),
-                        null,
-                        null,
-                        null,
-                        failed.overtakenCount(),
-                        failed.casRetries(),
-                        failed.queueWaitMs(),
-                        durationMs);
-            }
-        };
     }
 
     private static SimulationAttemptOutcome classifyDomainException(DomainException ex) {
