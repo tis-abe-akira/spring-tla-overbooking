@@ -1,20 +1,23 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ApiError,
   createReservation,
   resetEvent,
-  runConcurrentBurst,
-  runRetryWave,
+  runDoubleSubmit,
+  runSimulation,
 } from '../api/client';
 import { eventDetailQueryKey, eventDetailQueryOptions } from '../api/queries';
 import { buildLabNarrative } from '../lib/narrative';
 import {
   BACKENDS,
+  DEFAULT_DOUBLE_SUBMIT_GUEST,
   DEFAULT_EVENT_ID,
   visibleTargetsForMode,
+  type ApplicantTier,
   type BackendTarget,
-  type BurstSummary,
+  type DoubleSubmitSummary,
+  type SimulationResult,
 } from '../lib/overbooking';
 import { useViewMode } from '../lib/viewModeContext';
 import {
@@ -27,9 +30,12 @@ import { IncidentNarrative } from './IncidentNarrative';
 
 function useBackendPanelController(target: BackendTarget, enabled: boolean) {
   const queryClient = useQueryClient();
-  const [burstSummary, setBurstSummary] = useState<BurstSummary | null>(null);
+  const [simulationResult, setSimulationResult] = useState<SimulationResult | null>(null);
+  const [doubleSubmitSummary, setDoubleSubmitSummary] = useState<DoubleSubmitSummary | null>(null);
+  const [lastExperimentKind, setLastExperimentKind] = useState<
+    'simulation' | 'double-submit' | null
+  >(null);
   const [singleFeedback, setSingleFeedback] = useState<SingleReservationFeedback | null>(null);
-  const [observedCapacityConflict, setObservedCapacityConflict] = useState(false);
 
   const query = useQuery({
     ...eventDetailQueryOptions(target, DEFAULT_EVENT_ID),
@@ -41,46 +47,64 @@ function useBackendPanelController(target: BackendTarget, enabled: boolean) {
       queryKey: eventDetailQueryKey(target, DEFAULT_EVENT_ID),
     });
 
-  const burstMutation = useMutation({
-    mutationFn: () => runConcurrentBurst(target, DEFAULT_EVENT_ID, 10),
-    onSuccess: async (summary) => {
-      setBurstSummary(summary);
+  const simulationMutation = useMutation({
+    mutationFn: () => runSimulation(target, DEFAULT_EVENT_ID),
+    onSuccess: (result) => {
+      setSimulationResult(result);
+      setLastExperimentKind('simulation');
       setSingleFeedback(null);
-      if (summary.capacityConflicts > 0) {
-        setObservedCapacityConflict(true);
-      }
-      await invalidate();
+      queryClient.setQueryData(eventDetailQueryKey(target, DEFAULT_EVENT_ID), result.event);
+    },
+    onError: (error) => {
+      const message = error instanceof Error ? error.message : 'シミュレーション実行に失敗しました';
+      setSingleFeedback({ kind: 'error', message });
     },
   });
 
-  const retryMutation = useMutation({
-    mutationFn: (count: number) => runRetryWave(target, DEFAULT_EVENT_ID, count),
+  const doubleSubmitMutation = useMutation({
+    mutationFn: ({
+      guestName,
+      tier,
+    }: {
+      readonly guestName?: string;
+      readonly tier?: ApplicantTier;
+    }) => runDoubleSubmit(target, DEFAULT_EVENT_ID, guestName, tier),
     onSuccess: async (summary) => {
-      setBurstSummary(summary);
+      setDoubleSubmitSummary(summary);
+      setLastExperimentKind('double-submit');
       setSingleFeedback(null);
-      if (summary.capacityConflicts > 0) {
-        setObservedCapacityConflict(true);
-      }
       await invalidate();
+    },
+    onError: (error) => {
+      const message = error instanceof Error ? error.message : '同名2並列リクエストに失敗しました';
+      setSingleFeedback({ kind: 'error', message });
     },
   });
 
   const resetMutation = useMutation({
     mutationFn: () => resetEvent(target, DEFAULT_EVENT_ID),
     onSuccess: (updated) => {
-      setBurstSummary(null);
+      setSimulationResult(null);
+      setDoubleSubmitSummary(null);
+      setLastExperimentKind(null);
       setSingleFeedback(null);
-      setObservedCapacityConflict(false);
       queryClient.setQueryData(eventDetailQueryKey(target, DEFAULT_EVENT_ID), updated);
     },
   });
 
   const singleMutation = useMutation({
-    mutationFn: (guestName: string) => createReservation(target, DEFAULT_EVENT_ID, guestName),
+    mutationFn: ({
+      guestName,
+      tier,
+    }: {
+      readonly guestName: string;
+      readonly tier: ApplicantTier;
+    }) => createReservation(target, DEFAULT_EVENT_ID, guestName, tier),
     onSuccess: async (confirmation) => {
       setSingleFeedback({
         kind: 'confirmed',
         guestName: confirmation.guestName,
+        tier: confirmation.tier,
         reservationId: confirmation.id,
       });
       await invalidate();
@@ -88,9 +112,6 @@ function useBackendPanelController(target: BackendTarget, enabled: boolean) {
     onError: async (error) => {
       if (error instanceof ApiError && error.status === 409 && error.problem !== null) {
         setSingleFeedback({ kind: 'conflict', problem: error.problem });
-        if (error.problem.errorCode === 'EVENT_CAPACITY_EXCEEDED') {
-          setObservedCapacityConflict(true);
-        }
       } else {
         const message = error instanceof Error ? error.message : '予約リクエストに失敗しました';
         setSingleFeedback({ kind: 'error', message });
@@ -102,18 +123,21 @@ function useBackendPanelController(target: BackendTarget, enabled: boolean) {
   return {
     meta: BACKENDS[target],
     query,
-    burstSummary,
+    simulationResult,
+    doubleSubmitSummary,
+    lastExperimentKind,
     singleFeedback,
-    observedCapacityConflict,
-    isBurstRunning: burstMutation.isPending || retryMutation.isPending,
+    isSimulating: simulationMutation.isPending,
+    isDoubleSubmitting: doubleSubmitMutation.isPending,
     isResetting: resetMutation.isPending,
     isReservingSingle: singleMutation.isPending,
-    runBurst: () => burstMutation.mutateAsync(),
-    runRetry: (count: number) => retryMutation.mutateAsync(count),
+    runSimulate: () => simulationMutation.mutateAsync(),
+    runDoubleSubmit: (guestName?: string, tier?: ApplicantTier) =>
+      doubleSubmitMutation.mutateAsync({ guestName, tier }),
     runReset: () => resetMutation.mutateAsync(),
-    reserveSingle: async (guestName: string) => {
+    reserveSingle: async (guestName: string, tier: ApplicantTier) => {
       try {
-        await singleMutation.mutateAsync(guestName);
+        await singleMutation.mutateAsync({ guestName, tier });
       } catch {
         // Error feedback is set in onError.
       }
@@ -126,37 +150,51 @@ export function OverbookingLabPage() {
   const visibleTargets = visibleTargetsForMode(viewMode);
   const showNaive = visibleTargets.includes('naive');
   const showGuarded = visibleTargets.includes('guarded');
+  const bufferVipSeqRef = useRef(0);
 
   const naive = useBackendPanelController('naive', showNaive);
   const guarded = useBackendPanelController('guarded', showGuarded);
 
   const isAnyBusy =
-    naive.isBurstRunning ||
+    naive.isSimulating ||
+    naive.isDoubleSubmitting ||
     naive.isResetting ||
     naive.isReservingSingle ||
-    guarded.isBurstRunning ||
+    guarded.isSimulating ||
+    guarded.isDoubleSubmitting ||
     guarded.isResetting ||
     guarded.isReservingSingle;
 
-  function handleCompareBurst() {
-    void Promise.allSettled([naive.runBurst(), guarded.runBurst()]);
+  function handleCompareSimulate() {
+    void Promise.allSettled([naive.runSimulate(), guarded.runSimulate()]);
+  }
+
+  function handleCompareDoubleSubmit() {
+    void Promise.allSettled([
+      naive.runDoubleSubmit(DEFAULT_DOUBLE_SUBMIT_GUEST, 'STANDARD'),
+      guarded.runDoubleSubmit(DEFAULT_DOUBLE_SUBMIT_GUEST, 'STANDARD'),
+    ]);
   }
 
   function handleCompareReset() {
+    bufferVipSeqRef.current = 0;
     void Promise.allSettled([naive.runReset(), guarded.runReset()]);
   }
 
-  function handleRetryGuarded(requestCount: number) {
-    void guarded.runRetry(requestCount);
+  function handleBookPremiumBuffer() {
+    bufferVipSeqRef.current += 1;
+    const guestName = `BufferVip-${String(bufferVipSeqRef.current).padStart(2, '0')}`;
+    void guarded.reserveSingle(guestName, 'PREMIUM');
   }
 
   const narrative = buildLabNarrative({
     viewMode,
     naiveEvent: naive.query.data ?? null,
     guardedEvent: guarded.query.data ?? null,
-    naiveBurst: naive.burstSummary,
-    guardedBurst: guarded.burstSummary,
-    guardedObservedCapacityConflict: guarded.observedCapacityConflict,
+    naiveSimulation: naive.simulationResult,
+    guardedSimulation: guarded.simulationResult,
+    naiveDoubleSubmit: naive.doubleSubmitSummary,
+    guardedDoubleSubmit: guarded.doubleSubmitSummary,
   });
 
   const controllers = visibleTargets.map((target) => (target === 'naive' ? naive : guarded));
@@ -168,7 +206,8 @@ export function OverbookingLabPage() {
           <h1 className="action-bar__title">オーバーブッキング比較デモ</h1>
           <HelpPopover label="この実験の概要を表示" title="オーバーブッキング比較デモ">
             <p>
-              定員 5 + 許容枠 1 = 上限 6 に対し同時 10 件の予約を送り、TOCTOU 破綻と楽観ロック（CAS）の挙動を比較します。
+              正式枠 100 + PREMIUM 予備枠 10 = 上限 110 に対し、PREMIUM 5% : STANDARD 95% の 200
+              並列バーストを実行し、追い越し上限 K = 3・同名重複禁止・CAS 原子更新の挙動を比較します。
             </p>
             <div className="help-popover__chips">
               <span className="spec-chip">8081: OverbookingBug.tla</span>
@@ -183,9 +222,17 @@ export function OverbookingLabPage() {
               type="button"
               className="button button-primary"
               disabled={isAnyBusy}
-              onClick={handleCompareBurst}
+              onClick={handleCompareSimulate}
             >
-              同時10件アタック
+              200件バースト (5:95)
+            </button>
+            <button
+              type="button"
+              className="button button-secondary"
+              disabled={isAnyBusy}
+              onClick={handleCompareDoubleSubmit}
+            >
+              同名2並列
             </button>
             <button
               type="button"
@@ -202,7 +249,7 @@ export function OverbookingLabPage() {
       <IncidentNarrative
         narrative={narrative}
         isBusy={isAnyBusy}
-        onRetryGuarded={handleRetryGuarded}
+        onBookPremiumBuffer={handleBookPremiumBuffer}
       />
 
       <div
@@ -243,17 +290,23 @@ export function OverbookingLabPage() {
               key={controller.meta.target}
               meta={controller.meta}
               event={controller.query.data}
-              burstSummary={controller.burstSummary}
+              simulationResult={controller.simulationResult}
+              doubleSubmitSummary={controller.doubleSubmitSummary}
+              lastExperimentKind={controller.lastExperimentKind}
               singleFeedback={controller.singleFeedback}
               showPanelActions={viewMode !== 'compare'}
-              isBurstRunning={controller.isBurstRunning}
+              isSimulating={controller.isSimulating}
+              isDoubleSubmitting={controller.isDoubleSubmitting}
               isResetting={controller.isResetting}
               isReservingSingle={controller.isReservingSingle}
-              onBurstAttack={() => {
-                void controller.runBurst();
+              onSimulate={() => {
+                void controller.runSimulate().catch(() => undefined);
+              }}
+              onDoubleSubmit={(guestName, tier) => {
+                void controller.runDoubleSubmit(guestName, tier).catch(() => undefined);
               }}
               onReset={() => {
-                void controller.runReset();
+                void controller.runReset().catch(() => undefined);
               }}
               onReserveSingle={controller.reserveSingle}
             />

@@ -1,205 +1,252 @@
 import { describe, expect, it } from 'vitest';
 import { buildLabNarrative } from './narrative';
-import type { BurstSummary, EventDetail } from './overbooking';
+import type { DoubleSubmitSummary, EventDetail, SimulationResult } from './overbooking';
 
 function makeEvent(overrides: Partial<EventDetail> = {}): EventDetail {
   return {
     id: 1,
     name: 'Overbooking Policy Workshop',
-    capacity: 5,
-    overbookingLimit: 1,
-    maxAllowed: 6,
+    capacity: 100,
+    overbookingLimit: 10,
+    maxAllowed: 110,
     reservedCount: 0,
     actualReservationCount: 0,
     version: 0,
     overbooked: false,
     countConsistent: true,
+    standardConfirmedCount: 0,
+    premiumConfirmedCount: 0,
+    duplicateGuestCount: 0,
+    bufferViolationsCount: 0,
     reservations: [],
     ...overrides,
   };
 }
 
-function makeBurst(overrides: Partial<BurstSummary> = {}): BurstSummary {
+function makeSimulation(
+  event: EventDetail,
+  overrides: Partial<SimulationResult> = {},
+): SimulationResult {
   return {
-    startedAt: '2026-12-09T01:00:00.000Z',
-    total: 10,
-    confirmed: 5,
-    conflicts: 5,
-    lockConflicts: 5,
-    capacityConflicts: 0,
-    otherConflicts: 0,
-    errors: 0,
-    totalDurationMs: 62.4,
-    sampleProblem: null,
+    eventId: 1,
+    totalRequests: 200,
+    premiumRequests: 10,
+    standardRequests: 190,
+    duplicatePairs: 10,
+    totalDurationMs: 128.72,
+    maxOvertakesObserved: 3,
+    totalCasRetries: 208,
+    premiumSummary: {
+      total: 10,
+      confirmed: 10,
+      duplicateRejected: 0,
+      capacityRejected: 0,
+      conflictRejected: 0,
+      avgWaitMs: 67.6,
+    },
+    standardSummary: {
+      total: 190,
+      confirmed: 91,
+      duplicateRejected: 10,
+      capacityRejected: 89,
+      conflictRejected: 0,
+      avgWaitMs: 90.81,
+    },
+    event,
     attempts: [],
     ...overrides,
   };
 }
 
-describe('buildLabNarrative', () => {
-  it('returns idle hypothesis before any burst or reservation', () => {
+function makeDoubleSubmit(overrides: Partial<DoubleSubmitSummary> = {}): DoubleSubmitSummary {
+  return {
+    guestName: 'DoubleSubmit-Alice',
+    tier: 'STANDARD',
+    confirmed: 1,
+    duplicates: 1,
+    otherConflicts: 0,
+    errors: 0,
+    sampleProblem: null,
+    ...overrides,
+  };
+}
+
+describe('buildLabNarrative v2', () => {
+  it('returns idle phase before any simulation, double-submit, or manual booking', () => {
     const narrative = buildLabNarrative({
       viewMode: 'compare',
       naiveEvent: makeEvent(),
       guardedEvent: makeEvent(),
-      naiveBurst: null,
-      guardedBurst: null,
+      naiveSimulation: null,
+      guardedSimulation: null,
+      naiveDoubleSubmit: null,
+      guardedDoubleSubmit: null,
     });
 
     expect(narrative.phase).toBe('idle');
     expect(narrative.specs).toEqual(['OverbookingBug.tla', 'OverbookingSafe.tla']);
-    expect(narrative.diagnosis).toContain('OverbookingBug.tla');
-    expect(narrative.diagnosis).toContain('OverbookingSafe.tla');
     expect(narrative.action).toEqual({ kind: 'none', badgeLabel: null });
   });
 
-  it('returns diverged diagnosis with retry CTA when guarded still has remaining capacity', () => {
+  it('produces v2 diverged compare headline with PREMIUM buffer CTA when guarded is at 101 / 110', () => {
+    const naiveEvent = makeEvent({
+      reservedCount: 200,
+      actualReservationCount: 200,
+      overbooked: true,
+      premiumConfirmedCount: 10,
+      standardConfirmedCount: 190,
+      duplicateGuestCount: 10,
+      bufferViolationsCount: 95,
+    });
+    const guardedEvent = makeEvent({
+      reservedCount: 101,
+      actualReservationCount: 101,
+      version: 101,
+      premiumConfirmedCount: 10,
+      standardConfirmedCount: 91,
+    });
+
     const narrative = buildLabNarrative({
       viewMode: 'compare',
-      naiveEvent: makeEvent({
-        reservedCount: 10,
-        actualReservationCount: 10,
-        overbooked: true,
+      naiveEvent,
+      guardedEvent,
+      naiveSimulation: makeSimulation(naiveEvent, {
+        maxOvertakesObserved: 0,
+        totalCasRetries: 0,
       }),
-      guardedEvent: makeEvent({
-        reservedCount: 5,
-        actualReservationCount: 5,
-        version: 5,
-      }),
-      naiveBurst: makeBurst({
-        confirmed: 10,
-        conflicts: 0,
-        lockConflicts: 0,
-        totalDurationMs: 68.2,
-      }),
-      guardedBurst: makeBurst({
-        confirmed: 5,
-        conflicts: 5,
-        lockConflicts: 5,
-        capacityConflicts: 0,
-        totalDurationMs: 18.5,
-      }),
+      guardedSimulation: makeSimulation(guardedEvent),
+      naiveDoubleSubmit: null,
+      guardedDoubleSubmit: null,
     });
 
     expect(narrative.phase).toBe('diverged');
-    expect(narrative.headline).toBe('8081 は +4 件超過 · 8082 は 5 / 6 で上限維持');
-    expect(narrative.diagnosis).toContain('10 件');
-    expect(narrative.diagnosis).toContain('68ms');
-    expect(narrative.diagnosis).toContain('v0 → v5');
-    expect(narrative.diagnosis).toContain('OPTIMISTIC_LOCK_CONFLICT 5 件');
-    expect(narrative.action).toMatchObject({
-      kind: 'retry-guarded',
-      label: '8082 をリトライで埋める',
+    expect(narrative.headline).toBe(
+      '8081 は +90 件超過・重複 10 名・予備枠侵入 95 件 · 8082 は 101 / 110 で全不変条件を維持',
+    );
+    expect(narrative.diagnosis).toContain('最大追い越し 3 / 3');
+    expect(narrative.diagnosis).toContain('CAS リトライ 208 回');
+    expect(narrative.action).toEqual({
+      kind: 'book-premium-buffer',
+      label: '予備枠へ PREMIUM 1件',
     });
   });
 
-  it('offers probe-full CTA when guarded is full without having seen EVENT_CAPACITY_EXCEEDED yet', () => {
-    const narrative = buildLabNarrative({
-      viewMode: 'compare',
-      naiveEvent: makeEvent({
-        reservedCount: 10,
-        actualReservationCount: 10,
-        overbooked: true,
-      }),
-      guardedEvent: makeEvent({
-        reservedCount: 6,
-        actualReservationCount: 6,
-        version: 6,
-      }),
-      naiveBurst: makeBurst({ confirmed: 10, conflicts: 0, lockConflicts: 0 }),
-      guardedBurst: makeBurst({
-        confirmed: 6,
-        conflicts: 4,
-        lockConflicts: 4,
-        capacityConflicts: 0,
-      }),
-      guardedObservedCapacityConflict: false,
+  it('shows verified badge without buffer CTA once guarded reaches maxAllowed (110 / 110)', () => {
+    const naiveEvent = makeEvent({
+      reservedCount: 200,
+      actualReservationCount: 200,
+      overbooked: true,
+      duplicateGuestCount: 10,
+      bufferViolationsCount: 95,
+    });
+    const guardedEvent = makeEvent({
+      reservedCount: 110,
+      actualReservationCount: 110,
+      version: 110,
+      premiumConfirmedCount: 10,
+      standardConfirmedCount: 100,
     });
 
-    expect(narrative.phase).toBe('diverged');
-    expect(narrative.action).toMatchObject({
-      kind: 'probe-full-guarded',
-      label: '満席 409 を確認',
-    });
-  });
-
-  it('shows verified badge when guarded reached capacity and observed EVENT_CAPACITY_EXCEEDED', () => {
     const narrative = buildLabNarrative({
       viewMode: 'compare',
-      naiveEvent: makeEvent({
-        reservedCount: 10,
-        actualReservationCount: 10,
-        overbooked: true,
-      }),
-      guardedEvent: makeEvent({
-        reservedCount: 6,
-        actualReservationCount: 6,
-        version: 6,
-      }),
-      naiveBurst: makeBurst({ confirmed: 10, conflicts: 0, lockConflicts: 0 }),
-      guardedBurst: makeBurst({
-        confirmed: 1,
-        conflicts: 3,
-        lockConflicts: 1,
-        capacityConflicts: 2,
-      }),
-      guardedObservedCapacityConflict: true,
+      naiveEvent,
+      guardedEvent,
+      naiveSimulation: makeSimulation(naiveEvent),
+      guardedSimulation: makeSimulation(guardedEvent),
+      naiveDoubleSubmit: null,
+      guardedDoubleSubmit: null,
     });
 
     expect(narrative.phase).toBe('diverged');
     expect(narrative.action).toEqual({
       kind: 'none',
-      badgeLabel: '2 種の 409 ガード確認済み',
+      badgeLabel: '上限 110 到達 · 全不変条件を維持',
     });
   });
 
-  it('returns single-phase diagnosis tailored to naive or guarded when only one backend ran', () => {
+  it('reports double-submit divergence even when reservedCount stays below maxAllowed', () => {
+    const naiveEvent = makeEvent({
+      reservedCount: 2,
+      actualReservationCount: 2,
+      standardConfirmedCount: 2,
+      duplicateGuestCount: 1,
+    });
+    const guardedEvent = makeEvent({
+      reservedCount: 1,
+      actualReservationCount: 1,
+      version: 1,
+      standardConfirmedCount: 1,
+      duplicateGuestCount: 0,
+    });
+
+    const narrative = buildLabNarrative({
+      viewMode: 'compare',
+      naiveEvent,
+      guardedEvent,
+      naiveSimulation: null,
+      guardedSimulation: null,
+      naiveDoubleSubmit: makeDoubleSubmit({ confirmed: 2, duplicates: 0 }),
+      guardedDoubleSubmit: makeDoubleSubmit({ confirmed: 1, duplicates: 1 }),
+    });
+
+    expect(narrative.phase).toBe('diverged');
+    expect(narrative.headline).toBe(
+      '8081 は 重複 1 名 · 8082 は 1 / 110 で全不変条件を維持',
+    );
+    expect(narrative.diagnosis).toContain('同名2並列');
+    expect(narrative.action).toEqual({ kind: 'none', badgeLabel: null });
+  });
+
+  it('returns single-mode narratives for naive violated and guarded safe states', () => {
+    const naiveEvent = makeEvent({
+      reservedCount: 140,
+      actualReservationCount: 140,
+      overbooked: true,
+      duplicateGuestCount: 4,
+      bufferViolationsCount: 38,
+    });
     const naiveSingle = buildLabNarrative({
       viewMode: 'naive',
-      naiveEvent: makeEvent({
-        reservedCount: 9,
-        actualReservationCount: 9,
-        overbooked: true,
-      }),
+      naiveEvent,
       guardedEvent: null,
-      naiveBurst: makeBurst({
-        confirmed: 9,
-        conflicts: 1,
-        lockConflicts: 0,
-        otherConflicts: 1,
-        totalDurationMs: 74,
-      }),
-      guardedBurst: null,
+      naiveSimulation: makeSimulation(naiveEvent),
+      guardedSimulation: null,
+      naiveDoubleSubmit: null,
+      guardedDoubleSubmit: null,
     });
 
     expect(naiveSingle.phase).toBe('single');
     if (naiveSingle.phase === 'single') {
       expect(naiveSingle.target).toBe('naive');
       expect(naiveSingle.tone).toBe('danger');
-      expect(naiveSingle.headline).toContain('+3');
+      expect(naiveSingle.headline).toContain('+30 件超過');
     }
 
+    const guardedEvent = makeEvent({
+      reservedCount: 104,
+      actualReservationCount: 104,
+      version: 104,
+      premiumConfirmedCount: 10,
+      standardConfirmedCount: 94,
+    });
     const guardedSingle = buildLabNarrative({
-      viewMode: 'compare',
-      naiveEvent: makeEvent(),
-      guardedEvent: makeEvent({
-        reservedCount: 4,
-        actualReservationCount: 4,
-        version: 4,
-      }),
-      naiveBurst: null,
-      guardedBurst: makeBurst({
-        confirmed: 4,
-        conflicts: 6,
-        lockConflicts: 6,
-      }),
+      viewMode: 'guarded',
+      naiveEvent: null,
+      guardedEvent,
+      naiveSimulation: null,
+      guardedSimulation: makeSimulation(guardedEvent),
+      naiveDoubleSubmit: null,
+      guardedDoubleSubmit: null,
     });
 
     expect(guardedSingle.phase).toBe('single');
     if (guardedSingle.phase === 'single') {
       expect(guardedSingle.target).toBe('guarded');
       expect(guardedSingle.tone).toBe('safe');
-      expect(guardedSingle.action.kind).toBe('retry-guarded');
+      expect(guardedSingle.action).toEqual({
+        kind: 'book-premium-buffer',
+        label: '予備枠へ PREMIUM 1件',
+      });
     }
   });
 });
