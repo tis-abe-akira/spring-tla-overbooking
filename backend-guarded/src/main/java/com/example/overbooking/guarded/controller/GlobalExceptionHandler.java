@@ -2,6 +2,7 @@ package com.example.overbooking.guarded.controller;
 
 import com.example.overbooking.guarded.exception.DomainException;
 import com.example.overbooking.guarded.exception.OverbookingErrorCode;
+import com.example.overbooking.guarded.logging.OverbookingLogEvent;
 import java.util.Locale;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
@@ -49,7 +50,7 @@ public class GlobalExceptionHandler {
         String detail = messageSource.getMessage(errorCode.detailKey(), messageArgs, fallbackDetail, locale);
 
         log.atLevel(errorCode.logLevel())
-                .addKeyValue("event", "problem_detail_returned")
+                .addKeyValue("event", OverbookingLogEvent.PROBLEM_DETAIL_RETURNED.eventName())
                 .addKeyValue("httpStatus", errorCode.httpStatus().value())
                 .addKeyValue("errorCode", errorCode.code())
                 .addKeyValue("messageKey", errorCode.messageKey())

@@ -1,5 +1,6 @@
 package com.example.overbooking.guarded.service;
 
+import com.example.overbooking.guarded.domain.AdmissionDecisionSnapshot;
 import com.example.overbooking.guarded.domain.ApplicantTier;
 import com.example.overbooking.guarded.domain.EventState;
 import com.example.overbooking.guarded.domain.OverbookingPolicy;
@@ -7,6 +8,7 @@ import com.example.overbooking.guarded.domain.ReservationRecord;
 import com.example.overbooking.guarded.exception.DomainException;
 import com.example.overbooking.guarded.exception.EventNotFoundException;
 import com.example.overbooking.guarded.exception.OptimisticLockConflictException;
+import com.example.overbooking.guarded.logging.OverbookingLogEvent;
 import com.example.overbooking.guarded.repository.EventRepository;
 import com.example.overbooking.guarded.repository.ReservationRepository;
 import java.util.ArrayList;
@@ -139,7 +141,7 @@ public class EventReservationService {
                 attempts.stream().mapToInt(SimulationAttempt::casRetries).sum();
 
         log.atInfo()
-                .addKeyValue("event", "simulation_completed")
+                .addKeyValue("event", OverbookingLogEvent.SIMULATION_COMPLETED.eventName())
                 .addKeyValue("eventId", eventId)
                 .addKeyValue("totalRequests", totalRequests)
                 .addKeyValue("premiumRequests", premiumSummary.total())
@@ -182,7 +184,7 @@ public class EventReservationService {
         EventState resetState =
                 eventRepository.findById(eventId).orElseThrow(() -> new EventNotFoundException(eventId));
         log.atInfo()
-                .addKeyValue("event", "event_reset")
+                .addKeyValue("event", OverbookingLogEvent.EVENT_RESET.eventName())
                 .addKeyValue("eventId", eventId)
                 .log("Event reset");
         return new EventDetail(resetState, List.of());
@@ -197,7 +199,7 @@ public class EventReservationService {
 
         PriorityAdmissionQueue.AdmissionPermit permit;
         try {
-            permit = acquirePermit(eventId, tier, 0, false);
+            permit = acquirePermit(eventId, normalizedGuestName, tier, 0, false);
         } catch (DomainException ex) {
             logReservationRejected(
                     perRequestInfo, eventId, normalizedGuestName, tier, ex, overtakenCount, casRetries, totalWaitMs);
@@ -266,7 +268,7 @@ public class EventReservationService {
                     }
                     try {
                         PriorityAdmissionQueue.AdmissionPermit retryPermit =
-                                acquirePermit(eventId, tier, overtakenCount, true);
+                                acquirePermit(eventId, normalizedGuestName, tier, overtakenCount, true);
                         overtakenCount = retryPermit.overtakenCount();
                         totalWaitMs += retryPermit.waitMs();
                     } catch (DomainException ex) {
@@ -296,7 +298,7 @@ public class EventReservationService {
             int casRetries,
             long queueWaitMs) {
         log.atLevel(perRequestInfo ? Level.INFO : Level.DEBUG)
-                .addKeyValue("event", "reservation_confirmed")
+                .addKeyValue("event", OverbookingLogEvent.RESERVATION_CONFIRMED.eventName())
                 .addKeyValue("eventId", eventId)
                 .addKeyValue("reservationId", saved.id())
                 .addKeyValue("guestName", saved.guestName())
@@ -321,7 +323,7 @@ public class EventReservationService {
             long queueWaitMs) {
         Level level = perRequestInfo ? ex.getErrorCode().logLevel() : Level.DEBUG;
         log.atLevel(level)
-                .addKeyValue("event", "reservation_rejected")
+                .addKeyValue("event", OverbookingLogEvent.RESERVATION_REJECTED.eventName())
                 .addKeyValue("eventId", eventId)
                 .addKeyValue("guestName", normalizedGuestName)
                 .addKeyValue("tier", tier.name())
@@ -336,16 +338,44 @@ public class EventReservationService {
     }
 
     private PriorityAdmissionQueue.AdmissionPermit acquirePermit(
-            long eventId, ApplicantTier tier, int previousOvertakenCount, boolean requeue) {
+            long eventId, String normalizedGuestName, ApplicantTier tier, int previousOvertakenCount, boolean requeue) {
         try {
-            if (requeue) {
-                return admissionQueue.requeueAndAcquire(tier, previousOvertakenCount);
-            }
-            return admissionQueue.acquire(tier);
+            PriorityAdmissionQueue.AdmissionPermit permit = requeue
+                    ? admissionQueue.requeueAndAcquire(tier, previousOvertakenCount)
+                    : admissionQueue.acquire(tier);
+            logAdmissionDecision(eventId, normalizedGuestName, permit);
+            return permit;
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
             throw new OptimisticLockConflictException(eventId, -1L);
         }
+    }
+
+    private void logAdmissionDecision(
+            long eventId, String normalizedGuestName, PriorityAdmissionQueue.AdmissionPermit permit) {
+        if (!log.isDebugEnabled()) {
+            return;
+        }
+        AdmissionDecisionSnapshot decision = permit.decision();
+        log.atDebug()
+                .addKeyValue("event", OverbookingLogEvent.ADMISSION_DECISION_TRACE.eventName())
+                .addKeyValue("eventId", eventId)
+                .addKeyValue("guestName", normalizedGuestName)
+                .addKeyValue("tier", decision.tier().name())
+                .addKeyValue("admissionReason", decision.reason().name())
+                .addKeyValue("requeued", permit.requeued())
+                .addKeyValue("selectedIndex", decision.selectedIndex())
+                .addKeyValue("queueDepthBefore", decision.queueDepthBefore())
+                .addKeyValue("waitingPremiumBefore", decision.waitingPremiumBefore())
+                .addKeyValue("waitingStandardBefore", decision.waitingStandardBefore())
+                .addKeyValue("blockingStandardWaiting", decision.blockingStandardWaiting())
+                .addKeyValue("overtakenCount", decision.overtakenCount())
+                .addKeyValue("overtakenByThisAdmission", decision.overtakenByThisAdmission())
+                .addKeyValue("maxOvertakes", decision.maxOvertakes())
+                .addKeyValue("activeCommitsAfter", permit.activeCommitsAfter())
+                .addKeyValue("maxConcurrentCommits", permit.maxConcurrentCommits())
+                .addKeyValue("queueWaitMs", permit.waitMs())
+                .log("Admission decision snapshot");
     }
 
     private SimulationAttempt executeSimulatedRequest(

@@ -56,3 +56,20 @@
 
 - `ErrorCatalogUnitTest` が全定数の一意性、4xx ステータス、ログレベル、および日本語と英語の `.title` / `.detail` 解決を網羅検証する。
 - `ArchitectureTest`（`errorMetadataCentralizedInErrorCatalog`）が `DomainException` 継承クラスの配置と `HttpStatus` / `URI` 依存禁止、およびコントローラ層での `URI.create` 呼び出し禁止を機械検証する。
+
+## 構造化ログ仕様（OverbookingLogEvent）
+
+`backend-guarded` が出力する構造化 JSON ログ（Logstash 形式）のイベント名、スコープ（`LogScope`）、既定ログレベル、必須フィールドは `OverbookingLogEvent` に一元管理する。`PRODUCTION` スコープは本番運用（既定 `INFO`）で出力する業務・境界イベント、`DIAGNOSTIC_DEBUG` スコープは `DEBUG` 有効時のみ出力する判断スナップショットに分離している。
+
+| `event` | `scope` | `level` | 必須フィールド | 用途 / 不変条件トレース |
+| --- | --- | --- | --- | --- |
+| `reservation_confirmed` | `PRODUCTION` | `INFO` | `event`, `eventId`, `reservationId`, `guestName`, `tier`, `outcome`, `reservedCount`, `version`, `overtakenCount`, `casRetries`, `queueWaitMs` | 単発予約の確定記録（バースト実行時は `DEBUG` へ降格） |
+| `reservation_rejected` | `PRODUCTION` | `WARN` | `event`, `eventId`, `guestName`, `tier`, `outcome`, `errorCode`, `messageKey`, `httpStatus`, `overtakenCount`, `casRetries`, `queueWaitMs` | 予約拒否の業務記録（実レベルは `OverbookingErrorCode.logLevel()`、バースト時は `DEBUG`） |
+| `problem_detail_returned` | `PRODUCTION` | `WARN` | `event`, `httpStatus`, `errorCode`, `messageKey`, `problemType`, `locale` | HTTP 境界での RFC 9457 `ProblemDetail` 返却記録 |
+| `simulation_completed` | `PRODUCTION` | `INFO` | `event`, `eventId`, `totalRequests`, `premiumRequests`, `standardRequests`, `confirmed`, `full`, `duplicate`, `conflict`, `maxOvertakes`, `totalCasRetries`, `totalDurationMs`, `overbooked`, `duplicateGuests`, `bufferViolations` | 並列バースト完了サマリと安全不変条件の集計結果 |
+| `event_reset` | `PRODUCTION` | `INFO` | `event`, `eventId` | イベント状態および予約データの初期化記録 |
+| `admission_decision_trace` | `DIAGNOSTIC_DEBUG` | `DEBUG` | `event`, `eventId`, `guestName`, `tier`, `admissionReason`, `requeued`, `selectedIndex`, `queueDepthBefore`, `waitingPremiumBefore`, `waitingStandardBefore`, `blockingStandardWaiting`, `overtakenCount`, `overtakenByThisAdmission`, `maxOvertakes`, `activeCommitsAfter`, `maxConcurrentCommits`, `queueWaitMs` | 待機キュー選出時の判断スナップショット（追い越し上限 `K` と同時コミット上限のオフライン検証用） |
+| `commit_decision_trace` | `DIAGNOSTIC_DEBUG` | `DEBUG` | `event`, `eventId`, `guestName`, `tier`, `outcome`, `slotZone`, `capacity`, `overbookingLimit`, `tierLimit`, `reservedCountBefore`, `reservedCountAfter`, `versionBefore`, `versionAfter`, `errorCode` | DB コミット判定の遷移スナップショット（正式枠 / 予備枠分離と上限・重複・CAS 遷移のオフライン検証用） |
+
+- **本番安全ルール（`PRODUCTION` と `DIAGNOSTIC_DEBUG` の分離）。** `OverbookingLogEvent` コンストラクタは `DIAGNOSTIC_DEBUG` に `Level.DEBUG` 以外、`PRODUCTION` に `Level.DEBUG` を設定する不正構成を拒否する。さらに `EventReservationService` と `ReservationCommitter` は `log.isDebugEnabled()` ガード付きでスナップショットを出力し、`StructuredLoggingTest` が既定 `INFO` 実行時に `admission_decision_trace` および `commit_decision_trace` が 0 件であることを検証する。
+- **オフライン不変条件検証。** `LogCatalogUnitTest` が全 7 イベントのスキーマ整合性を検証する。`StructuredLoggingTest` は `DEBUG` 有効時の並列バーストおよび予備枠・満席リクエストから出力された全スナップショット JSON を解析し、`AdmissionReason` ごとの追い越し条件、同時コミット数、枠ゾーン（`BASE_CAPACITY` / `PREMIUM_BUFFER`）、および状態遷移（`reservedCountBefore` から `reservedCountAfter`、`versionBefore` から `versionAfter`）がドメイン不変条件に矛盾しないことを事後検証する。
