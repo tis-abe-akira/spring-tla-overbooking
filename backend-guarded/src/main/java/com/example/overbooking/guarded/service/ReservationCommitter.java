@@ -27,7 +27,7 @@ public class ReservationCommitter {
 
         record Confirmed(ReservationRecord reservation, int reservedCount, long version) implements CommitAttempt {}
 
-        record CasConflict(long expectedVersion) implements CommitAttempt {}
+        record CasConflict() implements CommitAttempt {}
     }
 
     private final EventRepository eventRepository;
@@ -77,7 +77,7 @@ public class ReservationCommitter {
                     event.reservedCount(),
                     event.version(),
                     "NONE");
-            return new CommitAttempt.CasConflict(event.version());
+            return new CommitAttempt.CasConflict();
         }
         try {
             ReservationRecord saved = reservationRepository.insert(eventId, normalizedGuestName, tier, Instant.now());

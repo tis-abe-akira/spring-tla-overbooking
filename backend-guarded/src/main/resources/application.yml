@@ -21,7 +21,6 @@ lab:
   guarded:
     max-overtakes: 3
     max-concurrent-commits: 4
-    max-cas-retries: 50
 
 logging:
   structured:

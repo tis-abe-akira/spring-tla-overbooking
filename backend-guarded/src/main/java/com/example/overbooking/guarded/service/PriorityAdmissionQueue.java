@@ -6,6 +6,8 @@ import com.example.overbooking.guarded.domain.PriorityScheduler;
 import com.example.overbooking.guarded.domain.QueuedRequest;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.ReentrantLock;
 import org.springframework.beans.factory.annotation.Value;
@@ -26,10 +28,7 @@ public class PriorityAdmissionQueue {
 
     private final int maxOvertakes;
     private final int maxConcurrentCommits;
-    private final ReentrantLock lock = new ReentrantLock();
-    private final Condition turnAvailable = lock.newCondition();
-    private final List<QueuedRequest<WaiterNode>> queue = new ArrayList<>();
-    private int activeCommits = 0;
+    private final ConcurrentMap<Long, Lane> lanes = new ConcurrentHashMap<>();
 
     public PriorityAdmissionQueue(
             @Value("${lab.guarded.max-overtakes:3}") int maxOvertakes,
@@ -38,89 +37,114 @@ public class PriorityAdmissionQueue {
         this.maxConcurrentCommits = maxConcurrentCommits;
     }
 
-    public AdmissionPermit acquire(ApplicantTier tier) throws InterruptedException {
-        return enqueueAndAwait(tier, 0, false);
+    public AdmissionPermit acquire(long eventId, ApplicantTier tier) throws InterruptedException {
+        return lane(eventId).enqueueAndAwait(tier, 0, false);
     }
 
-    public AdmissionPermit requeueAndAcquire(ApplicantTier tier, int previousOvertakenCount)
+    public AdmissionPermit requeueAndAcquire(long eventId, ApplicantTier tier, int previousOvertakenCount)
             throws InterruptedException {
-        return enqueueAndAwait(tier, previousOvertakenCount, true);
+        return lane(eventId).enqueueAndAwait(tier, previousOvertakenCount, true);
     }
 
-    public void release() {
-        lock.lock();
-        try {
-            if (activeCommits > 0) {
-                activeCommits--;
-                turnAvailable.signalAll();
-            }
-        } finally {
-            lock.unlock();
-        }
+    public void release(long eventId) {
+        lane(eventId).release();
     }
 
-    public int activeCommits() {
-        lock.lock();
-        try {
-            return activeCommits;
-        } finally {
-            lock.unlock();
-        }
+    public int activeCommits(long eventId) {
+        return lane(eventId).activeCommits();
     }
 
-    public int waitingCount() {
-        lock.lock();
-        try {
-            return queue.size();
-        } finally {
-            lock.unlock();
-        }
+    public int waitingCount(long eventId) {
+        return lane(eventId).waitingCount();
     }
 
-    private AdmissionPermit enqueueAndAwait(ApplicantTier tier, int initialOvertakenCount, boolean atHead)
-            throws InterruptedException {
-        long startNanos = System.nanoTime();
-        WaiterNode node = new WaiterNode();
-        QueuedRequest<WaiterNode> entry = new QueuedRequest<>(node, tier, initialOvertakenCount);
+    private Lane lane(long eventId) {
+        return lanes.computeIfAbsent(eventId, ignored -> new Lane());
+    }
 
-        lock.lock();
-        try {
-            if (atHead) {
-                queue.addFirst(entry);
-            } else {
-                queue.add(entry);
-            }
+    private final class Lane {
 
-            while (!isMyTurn(node)) {
-                try {
-                    turnAvailable.await();
-                } catch (InterruptedException ex) {
-                    queue.removeIf(item -> item.payload() == node);
+        private final ReentrantLock lock = new ReentrantLock();
+        private final Condition turnAvailable = lock.newCondition();
+        private final List<QueuedRequest<WaiterNode>> queue = new ArrayList<>();
+        private int activeCommits = 0;
+
+        void release() {
+            lock.lock();
+            try {
+                if (activeCommits > 0) {
+                    activeCommits--;
                     turnAvailable.signalAll();
-                    throw ex;
                 }
+            } finally {
+                lock.unlock();
             }
-
-            PriorityScheduler.DequeuedResult<WaiterNode> dequeued = PriorityScheduler.dequeueNext(queue, maxOvertakes);
-            activeCommits++;
-            long waitMs = (System.nanoTime() - startNanos) / 1_000_000L;
-            return new AdmissionPermit(
-                    dequeued.overtakenCount(),
-                    waitMs,
-                    dequeued.decision(),
-                    atHead,
-                    activeCommits,
-                    maxConcurrentCommits);
-        } finally {
-            lock.unlock();
         }
-    }
 
-    private boolean isMyTurn(WaiterNode node) {
-        if (activeCommits >= maxConcurrentCommits) {
-            return false;
+        int activeCommits() {
+            lock.lock();
+            try {
+                return activeCommits;
+            } finally {
+                lock.unlock();
+            }
         }
-        int nextIndex = PriorityScheduler.nextEligibleIndex(queue, maxOvertakes);
-        return queue.get(nextIndex).payload() == node;
+
+        int waitingCount() {
+            lock.lock();
+            try {
+                return queue.size();
+            } finally {
+                lock.unlock();
+            }
+        }
+
+        AdmissionPermit enqueueAndAwait(ApplicantTier tier, int initialOvertakenCount, boolean atHead)
+                throws InterruptedException {
+            long startNanos = System.nanoTime();
+            WaiterNode node = new WaiterNode();
+            QueuedRequest<WaiterNode> entry = new QueuedRequest<>(node, tier, initialOvertakenCount);
+
+            lock.lock();
+            try {
+                if (atHead) {
+                    queue.addFirst(entry);
+                } else {
+                    queue.add(entry);
+                }
+
+                while (!isMyTurn(node)) {
+                    try {
+                        turnAvailable.await();
+                    } catch (InterruptedException ex) {
+                        queue.removeIf(item -> item.payload() == node);
+                        turnAvailable.signalAll();
+                        throw ex;
+                    }
+                }
+
+                PriorityScheduler.DequeuedResult<WaiterNode> dequeued =
+                        PriorityScheduler.dequeueNext(queue, maxOvertakes);
+                activeCommits++;
+                long waitMs = (System.nanoTime() - startNanos) / 1_000_000L;
+                return new AdmissionPermit(
+                        dequeued.overtakenCount(),
+                        waitMs,
+                        dequeued.decision(),
+                        atHead,
+                        activeCommits,
+                        maxConcurrentCommits);
+            } finally {
+                lock.unlock();
+            }
+        }
+
+        private boolean isMyTurn(WaiterNode node) {
+            if (activeCommits >= maxConcurrentCommits) {
+                return false;
+            }
+            int nextIndex = PriorityScheduler.nextEligibleIndex(queue, maxOvertakes);
+            return queue.get(nextIndex).payload() == node;
+        }
     }
 }

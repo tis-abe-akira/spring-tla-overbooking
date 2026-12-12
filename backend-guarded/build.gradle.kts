@@ -47,7 +47,7 @@ pitest {
             "com.example.overbooking.guarded.domain.*",
             "com.example.overbooking.guarded.exception.*",
             "com.example.overbooking.guarded.logging.*",
-            "com.example.overbooking.guarded.service.PriorityAdmissionQueue",
+            "com.example.overbooking.guarded.service.PriorityAdmissionQueue*",
         ),
     )
     targetTests.set(setOf("com.example.overbooking.guarded.*UnitTest"))

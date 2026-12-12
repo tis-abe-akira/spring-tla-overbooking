@@ -26,9 +26,10 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
 import org.slf4j.event.Level;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @Service
 public class EventReservationService {
@@ -48,19 +49,22 @@ public class EventReservationService {
     private final ReservationRepository reservationRepository;
     private final ReservationCommitter reservationCommitter;
     private final PriorityAdmissionQueue admissionQueue;
-    private final int maxCasRetries;
+    private final TransactionTemplate writeTransaction;
+    private final TransactionTemplate readOnlyTransaction;
 
     public EventReservationService(
             EventRepository eventRepository,
             ReservationRepository reservationRepository,
             ReservationCommitter reservationCommitter,
             PriorityAdmissionQueue admissionQueue,
-            @Value("${lab.guarded.max-cas-retries:50}") int maxCasRetries) {
+            PlatformTransactionManager transactionManager) {
         this.eventRepository = eventRepository;
         this.reservationRepository = reservationRepository;
         this.reservationCommitter = reservationCommitter;
         this.admissionQueue = admissionQueue;
-        this.maxCasRetries = maxCasRetries;
+        this.writeTransaction = new TransactionTemplate(transactionManager);
+        this.readOnlyTransaction = new TransactionTemplate(transactionManager);
+        this.readOnlyTransaction.setReadOnly(true);
     }
 
     @Transactional(readOnly = true)
@@ -68,11 +72,12 @@ public class EventReservationService {
         return eventRepository.findAll();
     }
 
-    @Transactional(readOnly = true)
     public EventDetail getEventDetail(long eventId) {
-        EventState event = eventRepository.findById(eventId).orElseThrow(() -> new EventNotFoundException(eventId));
-        List<ReservationRecord> reservations = reservationRepository.findByEventId(eventId);
-        return new EventDetail(event, reservations);
+        return readOnlyTransaction.execute(status -> {
+            EventState event = eventRepository.findById(eventId).orElseThrow(() -> new EventNotFoundException(eventId));
+            List<ReservationRecord> reservations = reservationRepository.findByEventId(eventId);
+            return new EventDetail(event, reservations);
+        });
     }
 
     public ReservationConfirmation reserve(long eventId, String guestName, ApplicantTier tier) {
@@ -176,13 +181,13 @@ public class EventReservationService {
                 attempts);
     }
 
-    @Transactional
     public EventDetail resetEvent(long eventId) {
-        eventRepository.findById(eventId).orElseThrow(() -> new EventNotFoundException(eventId));
-        reservationRepository.deleteByEventId(eventId);
-        eventRepository.reset(eventId);
-        EventState resetState =
-                eventRepository.findById(eventId).orElseThrow(() -> new EventNotFoundException(eventId));
+        EventState resetState = writeTransaction.execute(status -> {
+            eventRepository.findById(eventId).orElseThrow(() -> new EventNotFoundException(eventId));
+            reservationRepository.deleteByEventId(eventId);
+            eventRepository.reset(eventId);
+            return eventRepository.findById(eventId).orElseThrow(() -> new EventNotFoundException(eventId));
+        });
         log.atInfo()
                 .addKeyValue("event", OverbookingLogEvent.EVENT_RESET.eventName())
                 .addKeyValue("eventId", eventId)
@@ -199,6 +204,7 @@ public class EventReservationService {
 
         PriorityAdmissionQueue.AdmissionPermit permit;
         try {
+            eventRepository.findById(eventId).orElseThrow(() -> new EventNotFoundException(eventId));
             permit = acquirePermit(eventId, normalizedGuestName, tier, 0, false);
         } catch (DomainException ex) {
             logReservationRejected(
@@ -224,7 +230,7 @@ public class EventReservationService {
                         totalWaitMs);
                 return new ReserveExecution.Failed(ex, overtakenCount, casRetries, totalWaitMs);
             } finally {
-                admissionQueue.release();
+                admissionQueue.release(eventId);
             }
 
             switch (attempt) {
@@ -251,21 +257,8 @@ public class EventReservationService {
                             casRetries,
                             totalWaitMs));
                 }
-                case ReservationCommitter.CommitAttempt.CasConflict conflict -> {
+                case ReservationCommitter.CommitAttempt.CasConflict ignored -> {
                     casRetries++;
-                    if (casRetries > maxCasRetries) {
-                        DomainException ex = new OptimisticLockConflictException(eventId, conflict.expectedVersion());
-                        logReservationRejected(
-                                perRequestInfo,
-                                eventId,
-                                normalizedGuestName,
-                                tier,
-                                ex,
-                                overtakenCount,
-                                casRetries,
-                                totalWaitMs);
-                        return new ReserveExecution.Failed(ex, overtakenCount, casRetries, totalWaitMs);
-                    }
                     try {
                         PriorityAdmissionQueue.AdmissionPermit retryPermit =
                                 acquirePermit(eventId, normalizedGuestName, tier, overtakenCount, true);
@@ -341,8 +334,8 @@ public class EventReservationService {
             long eventId, String normalizedGuestName, ApplicantTier tier, int previousOvertakenCount, boolean requeue) {
         try {
             PriorityAdmissionQueue.AdmissionPermit permit = requeue
-                    ? admissionQueue.requeueAndAcquire(tier, previousOvertakenCount)
-                    : admissionQueue.acquire(tier);
+                    ? admissionQueue.requeueAndAcquire(eventId, tier, previousOvertakenCount)
+                    : admissionQueue.acquire(eventId, tier);
             logAdmissionDecision(eventId, normalizedGuestName, permit);
             return permit;
         } catch (InterruptedException ex) {

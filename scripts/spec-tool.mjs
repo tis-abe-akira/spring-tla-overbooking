@@ -440,7 +440,6 @@ function extractApplicationYaml(relFile) {
   const portMatch = /^\s*port:\s*(\d+)/m.exec(content)
   const maxOvertakesMatch = /^\s*max-overtakes:\s*(\d+)/m.exec(content)
   const maxConcurrentMatch = /^\s*max-concurrent-commits:\s*(\d+)/m.exec(content)
-  const maxCasRetriesMatch = /^\s*max-cas-retries:\s*(\d+)/m.exec(content)
   return {
     file: relFile,
     hash: hashSingleFile(relFile),
@@ -448,7 +447,6 @@ function extractApplicationYaml(relFile) {
     labGuarded: {
       maxOvertakes: maxOvertakesMatch ? Number(maxOvertakesMatch[1]) : null,
       maxConcurrentCommits: maxConcurrentMatch ? Number(maxConcurrentMatch[1]) : null,
-      maxCasRetries: maxCasRetriesMatch ? Number(maxCasRetriesMatch[1]) : null,
     },
   }
 }
