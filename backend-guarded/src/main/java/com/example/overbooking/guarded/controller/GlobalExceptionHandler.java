@@ -1,9 +1,13 @@
 package com.example.overbooking.guarded.controller;
 
 import com.example.overbooking.guarded.exception.DomainException;
-import java.net.URI;
+import com.example.overbooking.guarded.exception.OverbookingErrorCode;
+import java.util.Locale;
 import java.util.stream.Collectors;
-import org.springframework.http.HttpStatus;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.context.MessageSource;
+import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
@@ -14,32 +18,50 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 @RestControllerAdvice
 public class GlobalExceptionHandler {
 
-    private static final URI VALIDATION_ERROR_TYPE = URI.create("urn:overbooking:validation-error");
+    private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
+
+    private final MessageSource messageSource;
+
+    public GlobalExceptionHandler(MessageSource messageSource) {
+        this.messageSource = messageSource;
+    }
 
     @ExceptionHandler(DomainException.class)
     public ResponseEntity<ProblemDetail> handleDomainException(DomainException ex) {
-        ProblemDetail problem = ProblemDetail.forStatusAndDetail(ex.getStatus(), ex.getMessage());
-        problem.setType(ex.getType());
-        problem.setTitle(ex.getTitle());
-        problem.setProperty("errorCode", ex.getErrorCode());
-        return ResponseEntity.status(ex.getStatus())
-                .contentType(MediaType.APPLICATION_PROBLEM_JSON)
-                .body(problem);
+        return buildProblemResponse(ex.getErrorCode(), ex.getMessageArgs(), ex.getMessage());
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public ResponseEntity<ProblemDetail> handleValidationException(MethodArgumentNotValidException ex) {
-        String detail = ex.getBindingResult().getFieldErrors().stream()
+        String fieldDetail = ex.getBindingResult().getFieldErrors().stream()
                 .map(error -> error.getField() + ": " + error.getDefaultMessage())
                 .collect(Collectors.joining("; "));
-        if (detail.isEmpty()) {
-            detail = "Request validation failed.";
+        if (fieldDetail.isEmpty()) {
+            fieldDetail = "Request validation failed.";
         }
-        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, detail);
-        problem.setType(VALIDATION_ERROR_TYPE);
-        problem.setTitle("Validation failed");
-        problem.setProperty("errorCode", "VALIDATION_ERROR");
-        return ResponseEntity.badRequest()
+        return buildProblemResponse(OverbookingErrorCode.VALIDATION_ERROR, new Object[] {fieldDetail}, fieldDetail);
+    }
+
+    private ResponseEntity<ProblemDetail> buildProblemResponse(
+            OverbookingErrorCode errorCode, Object[] messageArgs, String fallbackDetail) {
+        Locale locale = LocaleContextHolder.getLocale();
+        String title = messageSource.getMessage(errorCode.titleKey(), null, errorCode.code(), locale);
+        String detail = messageSource.getMessage(errorCode.detailKey(), messageArgs, fallbackDetail, locale);
+
+        log.atLevel(errorCode.logLevel())
+                .log(
+                        "problem_detail errorCode={} status={} messageKey={} locale={}",
+                        errorCode.code(),
+                        errorCode.httpStatus().value(),
+                        errorCode.messageKey(),
+                        locale);
+
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(errorCode.httpStatus(), detail);
+        problem.setType(errorCode.problemType());
+        problem.setTitle(title);
+        problem.setProperty("errorCode", errorCode.code());
+        problem.setProperty("messageKey", errorCode.messageKey());
+        return ResponseEntity.status(errorCode.httpStatus())
                 .contentType(MediaType.APPLICATION_PROBLEM_JSON)
                 .body(problem);
     }

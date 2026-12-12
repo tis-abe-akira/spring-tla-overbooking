@@ -12,6 +12,10 @@ spring:
   sql:
     init:
       mode: always
+  messages:
+    basename: messages
+    encoding: UTF-8
+    fallback-to-system-locale: false
 
 lab:
   guarded:

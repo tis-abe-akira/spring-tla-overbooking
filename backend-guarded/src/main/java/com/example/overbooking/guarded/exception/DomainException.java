@@ -1,36 +1,23 @@
 package com.example.overbooking.guarded.exception;
 
-import java.net.URI;
-import org.springframework.http.HttpStatus;
+import java.util.Objects;
 
 public abstract class DomainException extends RuntimeException {
 
-    private final HttpStatus status;
-    private final URI type;
-    private final String title;
-    private final String errorCode;
+    private final OverbookingErrorCode errorCode;
+    private final Object[] messageArgs;
 
-    protected DomainException(HttpStatus status, URI type, String title, String errorCode, String detail) {
-        super(detail);
-        this.status = status;
-        this.type = type;
-        this.title = title;
-        this.errorCode = errorCode;
+    protected DomainException(OverbookingErrorCode errorCode, String fallbackMessage, Object... messageArgs) {
+        super(fallbackMessage);
+        this.errorCode = Objects.requireNonNull(errorCode, "errorCode");
+        this.messageArgs = messageArgs == null ? new Object[0] : messageArgs.clone();
     }
 
-    public HttpStatus getStatus() {
-        return status;
-    }
-
-    public URI getType() {
-        return type;
-    }
-
-    public String getTitle() {
-        return title;
-    }
-
-    public String getErrorCode() {
+    public OverbookingErrorCode getErrorCode() {
         return errorCode;
+    }
+
+    public Object[] getMessageArgs() {
+        return messageArgs.clone();
     }
 }

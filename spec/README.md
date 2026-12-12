@@ -41,3 +41,18 @@
 - **PITest（`backend-guarded`）。** バイトコード変異によるミューテーションテストでテスト群の検出力を検証する。
 - **ArchUnit と Spotless（`backend-guarded`）。** パッケージ依存ルールとコードフォーマットを機械検証する。
 - **Spring Boot と H2 と Virtual Threads（`ConcurrencyTest` と UI）。** 実スケール（`100 + 10 = 110` 枠、200 並列 `5 : 95` バースト、`K = 3`）と構造化ログで実トレースを確認する。
+
+## エラーカタログ仕様（OverbookingErrorCode）
+
+`backend-guarded` が返す RFC 9457 `ProblemDetail` のエラーメタデータ（HTTP ステータス、`type` URI、メッセージキー、ログレベル）は `OverbookingErrorCode` に一元管理し、表示文言は `messages.properties`（日本語既定）と `messages_en.properties`（英語）へ外出ししている。
+
+| `errorCode` | HTTP | RFC 9457 `type` | `messageKey` | `logLevel` | 発生条件 / TLA+ 対応 |
+| --- | --- | --- | --- | --- | --- |
+| `EVENT_NOT_FOUND` | `404` | `urn:overbooking:event-not-found` | `error.overbooking.event_not_found` | `WARN` | 指定した `eventId` が存在しない（モデル外の入力境界） |
+| `VALIDATION_ERROR` | `400` | `urn:overbooking:validation-error` | `error.overbooking.validation_error` | `WARN` | リクエストの Bean Validation 違反（モデル外の入力境界） |
+| `EVENT_CAPACITY_EXCEEDED` | `409` | `urn:overbooking:capacity-exceeded` | `error.overbooking.capacity_exceeded` | `INFO` | 対象ランクの上限超過（`WithinAllowedLimit` / `StandardWithinBaseCapacity` の拒否遷移 `Full`） |
+| `DUPLICATE_RESERVATION` | `409` | `urn:overbooking:duplicate-reservation` | `error.overbooking.duplicate_reservation` | `WARN` | 正規化済み `guestName` の重複申込（`NoDuplicateGuest` の拒否遷移 `Duplicate`） |
+| `OPTIMISTIC_LOCK_CONFLICT` | `409` | `urn:overbooking:optimistic-lock-conflict` | `error.overbooking.optimistic_lock_conflict` | `WARN` | 楽観ロック（CAS）再試行上限超過または待機中断（内部リトライ上限到達時の最終保護） |
+
+- `ErrorCatalogUnitTest` が全定数の一意性、4xx ステータス、ログレベル、および日本語と英語の `.title` / `.detail` 解決を網羅検証する。
+- `ArchitectureTest`（`errorMetadataCentralizedInErrorCatalog`）が `DomainException` 継承クラスの配置と `HttpStatus` / `URI` 依存禁止、およびコントローラ層での `URI.create` 呼び出し禁止を機械検証する。

@@ -44,6 +44,7 @@ pitest {
     targetClasses.set(
         setOf(
             "com.example.overbooking.guarded.domain.*",
+            "com.example.overbooking.guarded.exception.*",
             "com.example.overbooking.guarded.service.PriorityAdmissionQueue",
         ),
     )

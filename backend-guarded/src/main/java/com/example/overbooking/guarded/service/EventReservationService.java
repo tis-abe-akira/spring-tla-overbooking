@@ -5,8 +5,6 @@ import com.example.overbooking.guarded.domain.EventState;
 import com.example.overbooking.guarded.domain.OverbookingPolicy;
 import com.example.overbooking.guarded.domain.ReservationRecord;
 import com.example.overbooking.guarded.exception.DomainException;
-import com.example.overbooking.guarded.exception.DuplicateReservationException;
-import com.example.overbooking.guarded.exception.EventCapacityExceededException;
 import com.example.overbooking.guarded.exception.EventNotFoundException;
 import com.example.overbooking.guarded.exception.OptimisticLockConflictException;
 import com.example.overbooking.guarded.repository.EventRepository;
@@ -196,7 +194,7 @@ public class EventReservationService {
                         eventId,
                         normalizedGuestName,
                         tier,
-                        ex.getErrorCode(),
+                        ex.getErrorCode().code(),
                         overtakenCount,
                         casRetries,
                         totalWaitMs);
@@ -303,8 +301,8 @@ public class EventReservationService {
                         item.guestName(),
                         item.tier(),
                         classifyDomainException(ex),
-                        ex.getStatus().value(),
-                        ex.getErrorCode(),
+                        ex.getErrorCode().httpStatus().value(),
+                        ex.getErrorCode().code(),
                         ex.getMessage(),
                         null,
                         null,
@@ -318,16 +316,12 @@ public class EventReservationService {
     }
 
     private static SimulationAttemptOutcome classifyDomainException(DomainException ex) {
-        if (ex instanceof DuplicateReservationException) {
-            return SimulationAttemptOutcome.DUPLICATE;
-        }
-        if (ex instanceof EventCapacityExceededException) {
-            return SimulationAttemptOutcome.FULL;
-        }
-        if (ex instanceof OptimisticLockConflictException) {
-            return SimulationAttemptOutcome.CONFLICT;
-        }
-        return SimulationAttemptOutcome.ERROR;
+        return switch (ex.getErrorCode()) {
+            case DUPLICATE_RESERVATION -> SimulationAttemptOutcome.DUPLICATE;
+            case EVENT_CAPACITY_EXCEEDED -> SimulationAttemptOutcome.FULL;
+            case OPTIMISTIC_LOCK_CONFLICT -> SimulationAttemptOutcome.CONFLICT;
+            case EVENT_NOT_FOUND, VALIDATION_ERROR -> SimulationAttemptOutcome.ERROR;
+        };
     }
 
     private static SimulationAttempt errorAttempt(int requestIndex, WorkloadItem item, String detail) {

@@ -22,6 +22,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
 import org.springframework.web.client.RestClient;
@@ -42,6 +43,14 @@ class ConcurrencyTest {
                 return null;
             }
             Object value = problem.getProperties().get("errorCode");
+            return value == null ? null : value.toString();
+        }
+
+        String messageKey() {
+            if (problem == null || problem.getProperties() == null) {
+                return null;
+            }
+            Object value = problem.getProperties().get("messageKey");
             return value == null ? null : value.toString();
         }
     }
@@ -125,6 +134,7 @@ class ConcurrencyTest {
         assertThat(duplicate.problem().getStatus()).isEqualTo(409);
         assertThat(duplicate.problem().getType()).isEqualTo(URI.create("urn:overbooking:duplicate-reservation"));
         assertThat(duplicate.errorCode()).isEqualTo("DUPLICATE_RESERVATION");
+        assertThat(duplicate.messageKey()).isEqualTo("error.overbooking.duplicate_reservation");
 
         EventDetailResponse detail = getEventDetail(1L);
         assertThat(detail.reservedCount()).isEqualTo(1);
@@ -143,6 +153,7 @@ class ConcurrencyTest {
         assertThat(MediaType.APPLICATION_PROBLEM_JSON.isCompatibleWith(rejectedStandard.contentType()))
                 .isTrue();
         assertThat(rejectedStandard.errorCode()).isEqualTo("EVENT_CAPACITY_EXCEEDED");
+        assertThat(rejectedStandard.messageKey()).isEqualTo("error.overbooking.capacity_exceeded");
 
         for (int i = 1; i <= 10; i++) {
             ReservationCallResult premiumResult = postReservation(1L, "VipGuest-" + i, ApplicantTier.PREMIUM);
@@ -156,6 +167,7 @@ class ConcurrencyTest {
         assertThat(MediaType.APPLICATION_PROBLEM_JSON.isCompatibleWith(rejectedPremium.contentType()))
                 .isTrue();
         assertThat(rejectedPremium.errorCode()).isEqualTo("EVENT_CAPACITY_EXCEEDED");
+        assertThat(rejectedPremium.messageKey()).isEqualTo("error.overbooking.capacity_exceeded");
 
         EventDetailResponse detail = getEventDetail(1L);
         assertThat(detail.reservedCount()).isEqualTo(110);
@@ -185,6 +197,7 @@ class ConcurrencyTest {
         assertThat(invalidResult.problem().getStatus()).isEqualTo(400);
         assertThat(invalidResult.problem().getType()).isEqualTo(URI.create("urn:overbooking:validation-error"));
         assertThat(invalidResult.errorCode()).isEqualTo("VALIDATION_ERROR");
+        assertThat(invalidResult.messageKey()).isEqualTo("error.overbooking.validation_error");
 
         ReservationCallResult missingEventReservation = postReservation(9999L, "GhostGuest", ApplicantTier.STANDARD);
         assertThat(missingEventReservation.status()).isEqualTo(404);
@@ -196,6 +209,7 @@ class ConcurrencyTest {
         assertThat(missingEventReservation.problem().getType())
                 .isEqualTo(URI.create("urn:overbooking:event-not-found"));
         assertThat(missingEventReservation.errorCode()).isEqualTo("EVENT_NOT_FOUND");
+        assertThat(missingEventReservation.messageKey()).isEqualTo("error.overbooking.event_not_found");
 
         ProblemDetail missingEventDetail = restClient
                 .get()
@@ -213,23 +227,57 @@ class ConcurrencyTest {
         Map<String, Object> properties = missingEventDetail.getProperties();
         assertThat(properties).isNotNull();
         assertThat(properties.get("errorCode")).isEqualTo("EVENT_NOT_FOUND");
+        assertThat(properties.get("messageKey")).isEqualTo("error.overbooking.event_not_found");
+    }
+
+    @Test
+    void problemDetailTitleAndDetailFollowAcceptLanguageWhileKeepingStableErrorMetadata() {
+        ReservationCallResult created = postReservation(1L, "Alice", ApplicantTier.STANDARD);
+        assertThat(created.status()).isEqualTo(201);
+
+        ReservationCallResult jaDuplicate = postReservation(1L, "Alice", ApplicantTier.STANDARD, "ja");
+        ReservationCallResult enDuplicate = postReservation(1L, "Alice", ApplicantTier.STANDARD, "en");
+
+        assertThat(jaDuplicate.status()).isEqualTo(409);
+        assertThat(enDuplicate.status()).isEqualTo(409);
+        assertThat(jaDuplicate.errorCode()).isEqualTo("DUPLICATE_RESERVATION");
+        assertThat(enDuplicate.errorCode()).isEqualTo("DUPLICATE_RESERVATION");
+        assertThat(jaDuplicate.messageKey()).isEqualTo("error.overbooking.duplicate_reservation");
+        assertThat(enDuplicate.messageKey()).isEqualTo("error.overbooking.duplicate_reservation");
+
+        assertThat(jaDuplicate.problem()).isNotNull();
+        assertThat(enDuplicate.problem()).isNotNull();
+        assertThat(jaDuplicate.problem().getTitle()).isEqualTo("重複予約です");
+        assertThat(jaDuplicate.problem().getDetail()).contains("「Alice」").contains("1");
+        assertThat(enDuplicate.problem().getTitle()).isEqualTo("Duplicate reservation");
+        assertThat(enDuplicate.problem().getDetail()).contains("'Alice'").contains("1");
+        assertThat(jaDuplicate.problem().getTitle())
+                .isNotEqualTo(enDuplicate.problem().getTitle());
+        assertThat(jaDuplicate.problem().getDetail())
+                .isNotEqualTo(enDuplicate.problem().getDetail());
     }
 
     private ReservationCallResult postReservation(long eventId, String guestName, ApplicantTier tier) {
-        return restClient
+        return postReservation(eventId, guestName, tier, null);
+    }
+
+    private ReservationCallResult postReservation(
+            long eventId, String guestName, ApplicantTier tier, String acceptLanguage) {
+        RestClient.RequestBodySpec request = restClient
                 .post()
                 .uri("/api/events/{eventId}/reservations", eventId)
-                .contentType(MediaType.APPLICATION_JSON)
-                .body(new CreateReservationRequest(guestName, tier))
-                .exchange((req, res) -> {
-                    int status = res.getStatusCode().value();
-                    MediaType contentType = res.getHeaders().getContentType();
-                    if (status == 201) {
-                        return new ReservationCallResult(
-                                status, contentType, res.bodyTo(ReservationResponse.class), null);
-                    }
-                    return new ReservationCallResult(status, contentType, null, res.bodyTo(ProblemDetail.class));
-                });
+                .contentType(MediaType.APPLICATION_JSON);
+        if (acceptLanguage != null) {
+            request = request.header(HttpHeaders.ACCEPT_LANGUAGE, acceptLanguage);
+        }
+        return request.body(new CreateReservationRequest(guestName, tier)).exchange((req, res) -> {
+            int status = res.getStatusCode().value();
+            MediaType contentType = res.getHeaders().getContentType();
+            if (status == 201) {
+                return new ReservationCallResult(status, contentType, res.bodyTo(ReservationResponse.class), null);
+            }
+            return new ReservationCallResult(status, contentType, null, res.bodyTo(ProblemDetail.class));
+        });
     }
 
     private EventDetailResponse getEventDetail(long eventId) {
