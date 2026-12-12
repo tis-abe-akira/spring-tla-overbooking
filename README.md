@@ -52,7 +52,11 @@ spring-overbooking-lab/
 ├── backend-naive/            # [ガードなし] ポート 8081 / 非ロック TOCTOU / 優先制御・UNIQUE なし
 ├── backend-guarded/          # [ガードあり] ポート 8082 / K=3 優先キュー / CAS / カタログ / 各種ゲート
 ├── frontend/                 # [共通画面] 8081 / 8082 の 200 件バースト比較・ドリルダウン UI
+├── scripts/                  # 業務仕様書ドリフト検査 (spec-tool.mjs) とログ不変条件検査 (verify-log-trace.mjs)
 └── docs/
+    ├── spec/                 # 合意用の読み物仕様書・用語集・スクショ付き操作マニュアル (`write-business-spec`)
+    ├── images/               # 記事アイキャッチと操作デモ GIF (demo-v2.gif)
+    ├── evidence/             # 実測 DEBUG 構造化ログ証跡 (debug-trace-burst-200.jsonl)
     └── blog-draft.md         # 実験記録と技術解説の記事原稿
 ```
 
@@ -163,6 +167,9 @@ curl -i -X POST http://localhost:8082/api/events/1/reservations \
   -d '{"guestName":"Bob","tier":"STANDARD"}'
 ```
 
+- **実行ログのモデル合致検査**: 取得した構造化 JSON ログ（例: [docs/evidence/debug-trace-burst-200.jsonl](docs/evidence/debug-trace-burst-200.jsonl)）を `mise run logs:verify -- --file docs/evidence/debug-trace-burst-200.jsonl --require-debug` に通すと、全イベントのスキーマ、`BoundedOvertakes`、`BufferReservedForPremium`、`NoDuplicateGuest`、CAS 状態遷移、および集計との突合を事後検査できます。
+- **合意用ドキュメントの鮮度検査**: コードや TLA+ を更新したあと `mise run spec:check -- --verify-freeze-unchanged` を実行すると、[docs/spec/](docs/spec/README.md) のどの仕様書や `human-freeze` ブロックを見直すべきかハッシュ差分で自動検知します。
+
 ## `backend-naive` と `backend-guarded` の比較
 
 | 比較項目 | `backend-naive` (ポート 8081) | `backend-guarded` (ポート 8082) |
@@ -196,13 +203,19 @@ curl -i -X POST http://localhost:8082/api/events/1/reservations \
 | `mise run dev:naive` | `backend-naive` をポート 8081 で起動する |
 | `mise run dev:guarded` | `backend-guarded` をポート 8082 で起動する |
 | `mise run dev:frontend` | `frontend` の Vite 開発サーバーをポート 5173 で起動する |
+| `mise run spec:extract` | TLA+、Java ドメイン/API/カタログ、Frontend コンポーネントの事実を JSON 抽出する |
+| `mise run spec:hash` | 監視対象ファイルの 12 文字ハッシュを計算する |
+| `mise run spec:check` | `docs/spec/` の鮮度と `human-freeze` ブロックの整合性を検査する |
+| `mise run spec:confirm-freeze` | レビュー済みの `human-freeze` ブロックの `verified-hash` を更新する |
+| `mise run logs:verify` | 構造化 JSON ログを `OverbookingLogEvent` スキーマと TLA+ 不変条件に照らして事後検査する |
+| `mise run logs:verify:test` | `scripts/verify-log-trace.mjs` の単体テストを実行する |
 
 ### REST API（8081 / 8082 共通）
 
 | メソッドとパス | 役割 |
 | --- | --- |
 | `GET /api/events` | イベント一覧を取得する |
-| `GET /api/events/{eventId}` | イベント詳細・不変条件ステータス (`overbooked`, `countConsistent`, `duplicateGuestCount`, `bufferViolationCount`)・予約一覧を取得する |
+| `GET /api/events/{eventId}` | イベント詳細・不変条件ステータス (`overbooked`, `countConsistent`, `duplicateGuestCount`, `bufferViolationsCount`)・予約一覧を取得する |
 | `POST /api/events/{eventId}/reservations` | 予約を作成する（`{"guestName": "Alice", "tier": "STANDARD"}`。`tier` は `STANDARD` または `PREMIUM`、省略時は `STANDARD`） |
 | `POST /api/events/{eventId}/simulate` | Java 25 Virtual Threads で並列バーストを実行する（既定: `totalRequests=200`, `premiumRatioPercent=5`, `duplicatePairs=10`, `resetBeforeRun=true`） |
 | `POST /api/events/{eventId}/reset` | 対象イベントの予約数・`version`・予約一覧を初期状態へリセットする |

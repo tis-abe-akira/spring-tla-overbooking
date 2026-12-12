@@ -59,3 +59,11 @@ run = "node scripts/spec-tool.mjs check"
 [tasks."spec:confirm-freeze"]
 description = "Confirm a reviewed human-freeze block and update its verified-hash"
 run = "node scripts/spec-tool.mjs confirm-freeze"
+
+[tasks."logs:verify"]
+description = "Verify structured log traces against the TLA+ derived invariants (pass --file <path> or pipe stdin)"
+run = "node scripts/verify-log-trace.mjs"
+
+[tasks."logs:verify:test"]
+description = "Run unit tests for the log trace verifier"
+run = "node --test scripts/verify-log-trace.test.mjs"
