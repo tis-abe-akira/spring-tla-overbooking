@@ -44,6 +44,16 @@ class DomainPolicyUnitTest {
     }
 
     @Test
+    void normalizeGuestNameFoldsFullWidthSpacesAndCharacters() {
+        assertThat(OverbookingPolicy.normalizeGuestName("\u3000山田太郎\u3000")).isEqualTo("山田太郎");
+        assertThat(OverbookingPolicy.normalizeGuestName("\uFF21\uFF4C\uFF49\uFF43\uFF45"))
+                .isEqualTo("Alice");
+        assertThat(OverbookingPolicy.isBlankGuestName("\u3000 \u00A0")).isTrue();
+        assertThat(OverbookingPolicy.isBlankGuestName(null)).isTrue();
+        assertThat(OverbookingPolicy.isBlankGuestName(" 山田 ")).isFalse();
+    }
+
+    @Test
     void hasCapacitySeparatesBaseCapacityForStandardAndBufferForPremium() {
         EventState belowBase = new EventState(1L, "Workshop", 100, 10, 99, 99L);
         EventState atBase = new EventState(1L, "Workshop", 100, 10, 100, 100L);

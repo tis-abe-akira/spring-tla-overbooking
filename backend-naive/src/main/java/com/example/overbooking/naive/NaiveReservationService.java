@@ -2,6 +2,7 @@ package com.example.overbooking.naive;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.text.Normalizer;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -64,11 +65,12 @@ public class NaiveReservationService {
     }
 
     public CreateReservationResponse createReservation(long eventId, String guestName, ApplicantTier tier) {
-        if (guestName == null || guestName.isBlank()) {
+        String trimmedGuestName =
+                guestName == null ? "" : Normalizer.normalize(guestName, Normalizer.Form.NFKC).strip();
+        if (trimmedGuestName.isEmpty()) {
             throw new NaiveApiException(
                     HttpStatus.BAD_REQUEST, "VALIDATION_ERROR", "ERROR", "guestName must not be blank");
         }
-        String trimmedGuestName = guestName.trim();
         ApplicantTier resolvedTier = tier == null ? ApplicantTier.STANDARD : tier;
 
         EventRecord event = findEvent(eventId);

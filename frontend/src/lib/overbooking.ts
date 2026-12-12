@@ -259,15 +259,14 @@ export function findDuplicateGuests(
   >();
 
   for (const reservation of reservations) {
-    const trimmed = reservation.guestName.trim();
-    const key = trimmed.toLowerCase();
+    const key = reservation.guestName.normalize('NFKC').trim();
     const existing = groups.get(key);
     if (existing !== undefined) {
       existing.count += 1;
       existing.tiers.add(reservation.tier);
     } else {
       groups.set(key, {
-        guestName: trimmed.length > 0 ? trimmed : reservation.guestName,
+        guestName: key.length > 0 ? key : reservation.guestName,
         count: 1,
         tiers: new Set([reservation.tier]),
       });

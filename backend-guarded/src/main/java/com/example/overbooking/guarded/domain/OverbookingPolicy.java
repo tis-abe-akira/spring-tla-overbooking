@@ -1,5 +1,6 @@
 package com.example.overbooking.guarded.domain;
 
+import java.text.Normalizer;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -9,7 +10,11 @@ public final class OverbookingPolicy {
     private OverbookingPolicy() {}
 
     public static String normalizeGuestName(String raw) {
-        return raw.trim();
+        return Normalizer.normalize(raw, Normalizer.Form.NFKC).strip();
+    }
+
+    public static boolean isBlankGuestName(String raw) {
+        return raw == null || normalizeGuestName(raw).isEmpty();
     }
 
     public static boolean hasCapacity(EventState state, ApplicantTier tier) {
