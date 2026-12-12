@@ -270,27 +270,6 @@ function buildUrl(target: BackendTarget, path: string): string {
   return `${BACKENDS[target].basePath}${path}`;
 }
 
-function isLocalLoopbackBrowser(): boolean {
-  if (typeof window === 'undefined' || import.meta.env.MODE === 'test') {
-    return false;
-  }
-  const host = window.location.hostname;
-  return host === 'localhost' || host === '127.0.0.1';
-}
-
-function buildConcurrentReservationUrl(
-  target: BackendTarget,
-  eventId: number,
-  requestIndex: number,
-): string {
-  if (!isLocalLoopbackBrowser()) {
-    return buildUrl(target, `/events/${eventId}/reservations`);
-  }
-  const host = requestIndex % 2 === 0 ? 'localhost' : '127.0.0.1';
-  const port = BACKENDS[target].port;
-  return `http://${host}:${port}/api/events/${eventId}/reservations`;
-}
-
 export async function fetchEventDetail(
   target: BackendTarget,
   eventId: number = DEFAULT_EVENT_ID,
@@ -393,9 +372,9 @@ export async function runDoubleSubmit(
   let sampleProblem: ProblemDetailInfo | null = null;
 
   await Promise.all(
-    variants.map(async (variantName, index) => {
+    variants.map(async (variantName) => {
       try {
-        const response = await fetch(buildConcurrentReservationUrl(target, eventId, index), {
+        const response = await fetch(buildUrl(target, `/events/${eventId}/reservations`), {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
