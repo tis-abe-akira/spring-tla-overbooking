@@ -1,23 +1,31 @@
 ---
 name: formalize-spec
-description: Turn a rule in the natural-language policy memo (spec/README.md) into the TLA+ / PlusCal model (spec/OverbookingSafe.tla, spec/OverbookingBug.tla) and prove it with TLC. Use when adding or changing a business rule, invariant, or concurrency step before any Java is written.
+description: Turn a business rule from a natural-language memo into a TLA+ / PlusCal model and prove it with TLC, before any implementation is written. Use when adding or changing a business rule, invariant, or concurrency step in an app that keeps a formal model.
 ---
 
-# Formalize a policy rule in TLA+
+# Formalize a business rule in TLA+
 
-The memo (`spec/README.md`) is the source; the model (`spec/OverbookingSafe.tla`) is what TLC checks; the Java in `backend-guarded` is written from the model afterwards with `implement-from-spec`. This skill ends when the model is **green** on every gate below. Hand the Java work to `implement-from-spec`; it is out of scope here.
+The **memo** is the source; the **model** is what TLC checks; the implementation is written from the model afterwards with `implement-from-spec`. This skill ends when the model is **green** on every gate below. Implementation work is out of scope: hand it to `implement-from-spec`.
+
+Every path, command and tool below is named by its role (memo, safe model, bug model, atomic unit, translator rule table, gate). The **binding** `.agents/formal-binding.md` says what each role is in this repository.
 
 ## Steps
 
+### 0. Read the binding
+
+Read `.agents/formal-binding.md`. When it is missing, copy `binding-template.md` (next to this file) to that path and fill it with the user: the memo, the model files, where the implementation's locks, SQL statements and transactions live, and the gate commands. A project starting from zero writes the memo and a first safe model whose only invariant is the rule the app exists to protect.
+
+Done when every role used below has a value or `none` in the binding.
+
 ### 1. Check the rule is in the memo
 
-Read `spec/README.md`. The rule must be stated there in plain Japanese, with the numbers it depends on. When it is missing or ambiguous, write it with the user before modelling. Done when a reader of the memo alone could say which requests the rule accepts and rejects.
+The rule must be stated in the memo in plain language, with the numbers it depends on. When it is missing or ambiguous, write it with the user before modelling. Done when a reader of the memo alone could say which requests the rule accepts and rejects.
 
 ### 2. Make a rule ledger
 
 List every rule the change touches, old and new, and give each one exactly one home:
 
-- an **invariant** in `OverbookingSafe.tla` (added to `INVARIANTS` in `OverbookingSafe.cfg`),
+- an **invariant** in the safe model (added to `INVARIANTS` in its config),
 - a **temporal property** (added to `PROPERTIES`),
 - a **guard** inside an action, or
 - **out of model**, with the reason (an input boundary such as validation, or a scale effect TLC cannot reach).
@@ -26,36 +34,37 @@ Done when every rule in the ledger has a home. Keep the ledger: step 6 and the h
 
 ### 3. Model decisions as pure operators
 
-Put every decision (who goes next, is there room, is this a duplicate) in a pure operator in the `define` block: arguments in, value out, no variables written. Steps call these operators.
+Put every decision (who goes next, is there room, is this a duplicate) in a pure operator in the `define` block: arguments in, value out, no variables written. Steps call these operators. Pure operators are the part `implement-from-spec` can check one input at a time against the implementation.
 
-Stay inside the constructs `tools/tla2java` translates (the rule table in `tools/tla2java/README.md`), so `implement-from-spec` can generate and check the Java. A construct outside that table is allowed only when no translatable form exists; name it in the hand-off.
+When the binding names a translator rule table, stay inside its constructs, so the implementation can be generated and checked. A construct outside the table is allowed only when no translatable form exists; name it in the hand-off.
 
-### 4. Cut steps at Java's atomic units
+### 4. Cut steps at the implementation's atomic units
 
-Each PlusCal label is one **atomic unit** of the Java that will implement it: one hold of a lock, or one SQL statement, or one transaction. Before writing labels, write down which lock, statement or transaction each label will be. When one Java unit would need two labels, or one label would need two Java units, change the design until they match.
+Each PlusCal label is one **atomic unit** of the implementation: one hold of a lock, one SQL statement, or one transaction. Before writing labels, write down which unit each label will be, using the binding's atomic-unit locations. When one unit would need two labels, or one label would need two units, change the design until they match.
 
-This repository has already paid for every mismatch here: four gaps between labels and Java units were found later by trace validation, one of them a real bug (a slot released and the request requeued in two lock holds, letting a PREMIUM overtake uncounted). Done when every label has its named Java unit.
+A mismatch here is invisible to TLC: the model proves a system that is more atomic than the code. In the reference project four such gaps were found later by trace validation: a check and a write merged in one label but split in code, one read done as two SQL queries, a check order that differed, and a release-then-requeue split over two lock holds that let a request overtake uncounted, which was a real bug. Done when every label has its named unit.
 
 ### 5. Keep the bug model honest
 
-If the rule protects against a race, `OverbookingBug.tla` must still show the race without the guard. Add the scenario there when it is new.
+When the binding has a bug model and the rule protects against a race, the bug model must still show the race without the guard. Add the scenario there when it is new. When the binding has no bug model, the red check in step 6 is the only evidence the invariant can fail; say so in the hand-off.
 
 ### 6. Run the gates until green
 
-Run each command and read its result:
+Run each command from the binding and read its result:
 
-1. `mise run tlc:safe`: no invariant or property violated. Record states generated, distinct states and depth.
-2. **Red check** for every new invariant or property in the ledger: break the guard that protects it (one edit), run `mise run tlc:safe`, and see TLC report that invariant. Revert the edit. An invariant that stays green with its guard removed checks nothing; strengthen it.
-3. `mise run tlc:bug`: still reports a violation (exit code 12).
-4. `git diff --exit-code -- spec/` after `mise run tlc:safe`: the PlusCal translation is committed (`run-tlc.sh` re-translates).
+1. **Model check (safe)**: no invariant or property violated. Record states generated, distinct states and depth.
+2. **Red check** for every new invariant or property in the ledger: break the guard that protects it (one edit), run the safe model check, and see TLC report that invariant. Revert the edit. An invariant that stays green with its guard removed checks nothing; strengthen it.
+3. **Model check (bug)**: still reports a violation, with the exit code the binding gives.
+4. `git diff --exit-code -- <model folder>` after the safe model check: the PlusCal translation is committed.
 
-Done when all four hold in one run, with no edits after it.
+Done when every gate the binding names holds in one run, with no edits after it.
 
 ## Hand-off
 
 Report to the user and to `implement-from-spec`:
 
 - the rule ledger (rule, home, invariant or label name),
-- for each new or changed label, its Java atomic unit,
+- for each new or changed label, its atomic unit,
 - the TLC numbers from step 6,
-- any operator outside the `tools/tla2java` rule table.
+- any operator outside the translator rule table,
+- every gate the binding marks `none`, as **not covered**.
