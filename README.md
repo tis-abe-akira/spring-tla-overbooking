@@ -4,6 +4,8 @@
 
 ガードなしの `backend-naive`（ポート 8081）とガードありの `backend-guarded`（ポート 8082）の 2 つのバックエンドを 1 リポジトリに同居させ、TLA+ モデル検査、自動テストとミューテーションテスト、共通ブラウザ UI の 3 層で挙動の差を確認できます。DB には各バックエンド独立の H2 インメモリ DB を使うため、Docker や外部 PostgreSQL なしで動作します。
 
+仕様メモから TLA+、実装、答え合わせ、業務仕様書までの全体の流れは [docs/flow.md](docs/flow.md) にまとめています。
+
 ## ドメイン仕様と不変条件（v2）
 
 詳細なポリシー仕様、エラーカタログ、構造化ログ仕様は [spec/README.md](spec/README.md) にまとめています。
@@ -57,6 +59,7 @@ spring-overbooking-lab/
     ├── spec/                 # 合意用の読み物仕様書・用語集・スクショ付き操作マニュアル (`write-business-spec`)
     ├── images/               # 記事アイキャッチと操作デモ GIF (demo-v2.gif)
     ├── evidence/             # 実測 DEBUG 構造化ログ証跡 (debug-trace-burst-200.jsonl)
+    ├── flow.md               # 仕様メモから実装・答え合わせ・業務仕様書までの全体の流れ
     └── blog-draft.md         # 実験記録と技術解説の記事原稿
 ```
 
@@ -257,3 +260,21 @@ mise run trace:validate
 
 - `X-Request-Id`: 任意のトレース ID（英数字と `._:-`、最大 64 文字）を受け取り、レスポンスヘッダーおよび構造化ログの MDC（`requestId`）へ反映する。未指定または不正値の場合は UUID を自動発行する。
 - `Accept-Language`: `en` を指定すると RFC 9457 `ProblemDetail` の `title` と `detail` を `messages_en.properties` から返す（既定は日本語 `messages.properties`）。
+
+## 実験用ブランチ（`main` にマージしないもの）
+
+比較実験のために残しているブランチです。どれも `main` にはマージせず、参照用に置いています。
+
+| ブランチ | 分岐元 | 中身 | 結果の記録 |
+|---|---|---|---|
+| `exp/sdd-only` | なし（orphan） | `main` のコードを一切参照せず、SDD（要件・設計ドキュメントとテスト）だけで予約キャンセル機能を作った対照群 | [docs/blog-draft.md](docs/blog-draft.md) の予約キャンセル対照実験 |
+| `exp/formal-cancel` | PR #15 マージ後の `main` | 同じキャンセル機能を、TLA+ モデルと決定的ゲート（jqwik、PITest、ArchUnit、`spec:check` など）を通して作った実験群 | 同上 |
+| `exp/no-tla-interleaving` | PR #19 マージ後の `main` | TLA+ を使わず、Java のアサートと [Fray](https://github.com/cmu-pasta/fray) でスレッドの実行順を探索して、CAS 再試行時の追い越し上限バグを見つけられるか試したもの | ブランチ内の README「実験 6」 |
+| `exp/skill-effect` | `docs/experiment-branches` に PR #21 の修正を取り込んだもの | スキル `formalize-spec` / `implement-from-spec` に従って、AI エージェントに「満席なら待機キューに入る前に 409 を返す」ルールを追加させたもの | ブランチ内の [docs/experiments/skill-effect.md](https://github.com/tis-abe-akira/spring-tla-overbooking/blob/exp/skill-effect/docs/experiments/skill-effect.md) |
+| `exp/skill-effect-control` | 同上 | 同じ課題を、スキルなし（スキルのファイルも削除）でやらせた対照群 | 同上 |
+
+`exp/no-tla-interleaving` の要点です。
+
+- 修正前の挙動に一時的に戻すと、Fray は 4 回とも 1〜5 回目で反例を出しました。普通のスレッドで同じテストを 2,000 回繰り返した場合は、6 回中 2 回見逃しました。
+- テストはバグを知ったあとに書いたので、比較は公平ではありません。
+- Fray はまだ 0.x の研究ツールで、ビルド時に JDK をダウンロードします。そのため `main` には入れていません。
