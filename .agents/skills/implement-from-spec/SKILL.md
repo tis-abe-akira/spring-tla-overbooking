@@ -7,20 +7,20 @@ description: Implement or change application code from a TLA+ model and prove th
 
 The **model** is the authority. The implementation is written from it by hand, so their agreement is checked by gates instead of trusted. This skill ends when every gate below is **green**. When the model itself must change, stop and run `formalize-spec` first.
 
-Every path, command and tool below is named by its role. The **binding** `.agents/formal-binding.md` says what each role is in this repository; when it is missing, create it with step 0 of `formalize-spec`.
+Every path, command and tool below is named by its role. The **binding** says what each role is for one app: `.agents/formal-binding.md` in the app's own folder; use the one nearest to the files you change. When there is none, create it with step 0 of `formalize-spec`.
 
 ## Steps
 
 ### 0. Read the binding
 
-Read `.agents/formal-binding.md`. Done when you know the implementation module, the pure-operator home, the atomic-unit locations, the step probe, the translator files and every gate command, or that a role is `none`.
+Find and read the binding. Done when you know the implementation module, the pure-operator home, the atomic-unit locations, the step probe, the translator files and every gate command, or that a role is `none`.
 
 ### 1. Map the model to code
 
 Write a map before editing code, one line per item:
 
 - **pure operator** → the method in the pure-operator home that implements it,
-- **label** → the atomic unit that implements it: a lock hold, a SQL statement, or a transaction,
+- **label** → the atomic unit that implements it: a lock hold, a SQL statement, or a transaction. A wait that releases the lock (`Condition.await`, `Object.wait`) ends one hold and starts the next, so each side is its own label,
 - **constant** → the configuration property or record field that carries it.
 
 Done when every operator, label and constant the change touches has one home. A label that needs two units, or two labels in one unit, is a design mismatch: change the code so the units match, or hand back to `formalize-spec`.
@@ -39,13 +39,15 @@ The hand-written method stays the one production calls; the generated one is the
 
 Implement each label as its atomic unit from the map. When the binding has a step probe, call it once inside that unit (under the lock, or right after the statement) with the fields the label reads or writes, and update the trace mapping so the probe step maps to the label and its fields map to the model's variables.
 
+When the binding has no trace validation, nothing checks the map from labels to atomic units after the fact. Make each atomic unit check the safe model's invariants itself instead: at the end of the unit, still holding the lock, assert every invariant the unit can see (for Java, `assert invariantsHold()`, with assertions on in tests). A broken unit then fails at the step that broke the invariant, not at a later assertion on the result.
+
 When a step makes a decision (accept, reject, choose) and the binding has a decision log, give the decision a log entry and teach the log verifier to check it against the model's rule, so production logs can be checked after the fact.
 
 ### 4. Tests
 
 - A unit test per rule in the ledger from `formalize-spec`, named for the rule.
 - A property test for each rule that holds for all inputs.
-- For a concurrency rule, a deterministic test that drives the exact interleaving TLC would need to break it.
+- For a concurrency rule, a deterministic test that drives the exact interleaving TLC would need to break it. Take the interleaving from the bug model's counterexample, and force it with a test seam: a hook inside the atomic unit where the race would open, which starts the competing thread and waits until it is blocked on the lock (or has finished, if the code is broken). When the binding has no trace validation, this test is required for every rule the bug model breaks.
 
 Every test must go **red** when the code it guards is broken: break the guard once, see the test fail, revert.
 
