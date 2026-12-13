@@ -1,4 +1,4 @@
-<!-- spec-meta: watches="spec/OverbookingSafe.tla,spec/OverbookingSafe.cfg,backend-guarded/src/main/java/com/example/overbooking/guarded/domain/OverbookingPolicy.java,backend-guarded/src/main/java/com/example/overbooking/guarded/domain/PriorityScheduler.java,backend-guarded/src/main/java/com/example/overbooking/guarded/service/PriorityAdmissionQueue.java,backend-guarded/src/main/java/com/example/overbooking/guarded/service/ReservationCommitter.java,backend-guarded/src/main/java/com/example/overbooking/guarded/exception/OverbookingErrorCode.java,backend-guarded/src/main/resources/application.yml" snapshot-hash="ff0e9f75ba38" -->
+<!-- spec-meta: watches="spec/OverbookingSafe.tla,spec/OverbookingSafe.cfg,backend-guarded/src/main/java/com/example/overbooking/guarded/domain/OverbookingPolicy.java,backend-guarded/src/main/java/com/example/overbooking/guarded/domain/PriorityScheduler.java,backend-guarded/src/main/java/com/example/overbooking/guarded/service/PriorityAdmissionQueue.java,backend-guarded/src/main/java/com/example/overbooking/guarded/service/ReservationCommitter.java,backend-guarded/src/main/java/com/example/overbooking/guarded/exception/OverbookingErrorCode.java,backend-guarded/src/main/resources/application.yml" snapshot-hash="c0b7d39f2135" -->
 # UC-01: 予約を受け付ける（ランク別の予備枠・優先待機・重複防止）
 
 ## はじめに（この文書の目的と対象業務）
@@ -51,7 +51,7 @@
 
 ## 5. 同時更新の衝突の扱い
 
-予約が同時に確定しようとすると、版番号の違いで一方が空振りする「競合」が起きます。競合しても、空き枠が残っている限り、システムは利用者に 409 を返さず、待機キューの先頭に戻して自動でやり直します。やり直しの回数に上限はありません。競合で空振りするのは、ほかの誰かの予約が確定したときだけなので、やり直しは合計上限（110 件）に達するまでに必ず終わります。`OPTIMISTIC_LOCK_CONFLICT` は、システム停止などで待機そのものが中断された場合にだけ返ります。
+予約が同時に確定しようとすると、版番号の違いで一方が空振りする「競合」が起きます。競合しても、空き枠が残っている限り、システムは利用者に 409 を返さず、待機キューの先頭に戻して自動でやり直します。枠を返すことと先頭に戻ることは一度に行うので、その間にほかの人が割り込んで追い越すことはありません。やり直しの回数に上限はありません。競合で空振りするのは、ほかの誰かの予約が確定したときだけなので、やり直しは合計上限（110 件）に達するまでに必ず終わります。`OPTIMISTIC_LOCK_CONFLICT` は、システム停止などで待機そのものが中断された場合にだけ返ります。
 
 ## 6. 代替フロー・例外フロー
 
@@ -92,7 +92,7 @@
 
 ## 9. 検証手段と限界
 
-- **モデル検査（TLA+）。** 正式枠 2、予備枠 1、追い越し上限 1、5 人（STANDARD 3 人と PREMIUM 2 人、同名の組を含む）で、起こりうる全ての順序を網羅して確認しています（24,594 通りの状態）。**限界:** 小さな規模での網羅確認であり、任意の人数に対する証明ではありません。
+- **モデル検査（TLA+）。** 正式枠 2、予備枠 1、追い越し上限 1、5 人（STANDARD 3 人と PREMIUM 2 人、同名の組を含む）で、起こりうる全ての順序を網羅して確認しています（99,440 通りの状態）。**限界:** 小さな規模での網羅確認であり、任意の人数に対する証明ではありません。
 - **自動テスト。** 実際の規模（100 + 10、200 件同時）で、同時実行、エラー応答、ログ出力を確認しています。
 - **ミューテーションテスト。** 実装をわざと壊して、テストがそれに気づけるかを確認しています（126 件中 124 件を検出）。
 - **ログの事後検査。** 調査用ログを、第 7 節の不変条件と突き合わせます。**限界:** 検査できるのは「ログに出た範囲」です。ログに出ない判断の誤りは検出できません。

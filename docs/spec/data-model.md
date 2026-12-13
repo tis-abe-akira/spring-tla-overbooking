@@ -1,4 +1,4 @@
-<!-- spec-meta: watches="spec/OverbookingSafe.tla,backend-guarded/src/main/java/com/example/overbooking/guarded/exception/OverbookingErrorCode.java,backend-guarded/src/main/java/com/example/overbooking/guarded/logging/OverbookingLogEvent.java,backend-guarded/src/main/resources/messages.properties,backend-guarded/src/main/resources/schema.sql,backend-guarded/src/main/resources/data.sql" snapshot-hash="3b599e24e3cd" -->
+<!-- spec-meta: watches="spec/OverbookingSafe.tla,backend-guarded/src/main/java/com/example/overbooking/guarded/exception/OverbookingErrorCode.java,backend-guarded/src/main/java/com/example/overbooking/guarded/logging/OverbookingLogEvent.java,backend-guarded/src/main/resources/messages.properties,backend-guarded/src/main/resources/schema.sql,backend-guarded/src/main/resources/data.sql" snapshot-hash="37643a9df7dd" -->
 # データモデルと用語集
 
 ## はじめに（この文書の目的と対象業務）

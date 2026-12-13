@@ -77,7 +77,7 @@ cd frontend && npm ci && cd ..
 
 ### 実験 1: TLA+ / PlusCal で並行バグと安全モデルをモデル検査する
 
-まずは [spec/README.md](spec/README.md) で v2 仕様を確認したうえで、`spec/OverbookingBug.tla` と `spec/OverbookingSafe.tla` を開き、PlusCal のラベル分割（`AdmitAndRead` と `CasCommit`）を見比べてください。
+まずは [spec/README.md](spec/README.md) で v2 仕様を確認したうえで、`spec/OverbookingBug.tla` と `spec/OverbookingSafe.tla` を開き、PlusCal のラベル分割（`Admit`・`Read`・`CasCommit`・`Release`）を見比べてください。
 
 ```bash
 # 1. ガードなしモデル (TOCTOU で反例が出ることを確認)
@@ -90,7 +90,7 @@ mise run tlc:safe
 確認するポイント:
 
 - `mise run tlc:bug` は終了コード `12` で失敗し、5 状態の反例トレースで `NoDuplicateGuest` の TOCTOU 違反を検出します。
-- `mise run tlc:safe` は終了コード `0`（所要 1 秒）で `52,436` 生成状態・`24,594` 固有状態（深さ 18）を全探索し、8 つの安全性不変条件（`WithinAllowedLimit`、`BufferReservedForPremium`、`NoDuplicateGuest`、`BoundedOvertakes` 等）と `Termination` 活性をエラー 0 で通過します。
+- `mise run tlc:safe` は終了コード `0`（所要 5 秒）で `233,220` 生成状態・`99,440` 固有状態（深さ 26）を全探索し、8 つの安全性不変条件（`WithinAllowedLimit`、`BufferReservedForPremium`、`NoDuplicateGuest`、`BoundedOvertakes` 等）と `Termination` 活性をエラー 0 で通過します。
 - TLC は `.cfg` で与えた最小スケール定数（`Capacity = 2`, `OverbookingLimit = 1`, `MaxOvertakes = 1`, `MaxConcurrentCommits = 2`, 重複名を含む 5 ワーカー）に対する網羅検査です。任意の人数に対する一般的証明ではないため、実装層では次の自動テスト群を重ねています。
 
 ### 実験 2: 自動テストとミューテーションテストで各ゲートを確認する
@@ -99,7 +99,7 @@ mise run tlc:safe
 # ガードなし: 200 件バースト破綻とダブルサブミット重複を再現 (6 テスト)
 mise run test:naive
 
-# ガードあり: Spotless + ArchUnit (5 ルール) + jqwik + 単体/並行/ログテスト (42 テスト)
+# ガードあり: Spotless + ArchUnit (5 ルール) + jqwik + 単体/並行/ログ/TLA+ 照合テスト (53 テスト)
 mise run test:guarded
 
 # ガードあり: PITest ミューテーションテスト (閾値 85%)
@@ -112,12 +112,12 @@ mise run test:frontend
 確認するポイント:
 
 - `mise run test:naive` は 6 テストを実行し、200 並列バーストでの上限超過・重複当選・予備枠侵入、および同名ダブルサブミットの重複当選を再現します。
-- `mise run test:guarded` は `./gradlew :backend-guarded:check` で Spotless と 42 件のテストを実行します。
+- `mise run test:guarded` は `./gradlew :backend-guarded:check` で Spotless と 53 件のテストを実行します。
   - **Spotless**: `palantirJavaFormat()`、`removeUnusedImports()`、`forbidWildcardImports()`
   - **ArchUnit (`ArchitectureTest`, 5 ルール)**: フィールドインジェクション禁止、Controller から Repository / `JdbcClient` への直接依存禁止、`@Transactional` の Service 層限定、汎用例外の直接スロー禁止、`errorMetadataCentralizedInErrorCatalog`（`DomainException` 継承先の `HttpStatus` / `URI` 依存禁止と Controller 層での `URI.create` 禁止）
   - **jqwik (`OverbookingPolicyPropertyTest`, 2 プロパティ)**: 任意の枠構成、5:95 分布、重複混在列に対する安全不変条件の検証
-  - **単体・並行・構造化ログテスト**: `ErrorCatalogUnitTest` (3)、`LogCatalogUnitTest` (2)、`RequestTraceFilterUnitTest` (3)、`DomainPolicyUnitTest` (5)、`PrioritySchedulerUnitTest` (7)、`PriorityAdmissionQueueUnitTest` (4)、`ConcurrencyTest` (5)、`StructuredLoggingTest` (6)
-- `mise run mutation:guarded` は PITest で `124 / 126` 変異を殺傷（殺傷率 `98%`、行カバレッジ `209 / 215 = 97%`、未カバー変異 `0`）します。`OverbookingErrorCode`、`OverbookingLogEvent`、`RequestTraceFilter`、`AdmissionDecisionSnapshot`、`PriorityScheduler.dequeueNext`、`OverbookingPolicy`、`EventState` は 100% 殺傷です。
+  - **単体・並行・構造化ログテスト**: `ErrorCatalogUnitTest` (3)、`LogCatalogUnitTest` (2)、`RequestTraceFilterUnitTest` (3)、`DomainPolicyUnitTest` (6)、`PrioritySchedulerUnitTest` (7)、`PriorityAdmissionQueueUnitTest` (10)、`ConcurrencyTest` (6)、`StructuredLoggingTest` (6)、`TlaConformanceUnitTest` (2)、`TraceRecordingTest` (1)
+- `mise run mutation:guarded` は PITest で `159 / 162` 変異を殺傷（殺傷率 `98%`、行カバレッジ `240 / 248 = 97%`、未カバー変異 `0`）します。`OverbookingErrorCode`、`OverbookingLogEvent`、`RequestTraceFilter`、`AdmissionDecisionSnapshot`、`PriorityScheduler.dequeueNext`、`OverbookingPolicy`、`EventState` は 100% 殺傷です。
 - `mise run test:frontend` は `tsc --noEmit`（エラー 0）と Vitest 21 テストを実行します。
 
 ### 実験 3: ブラウザ画面で 200 件バーストと同名 2 並列を比較する
@@ -170,14 +170,32 @@ curl -i -X POST http://localhost:8082/api/events/1/reservations \
 - **実行ログのモデル合致検査**: 取得した構造化 JSON ログ（例: [docs/evidence/debug-trace-burst-200.jsonl](docs/evidence/debug-trace-burst-200.jsonl)）を `mise run logs:verify -- --file docs/evidence/debug-trace-burst-200.jsonl --require-debug` に通すと、全イベントのスキーマ、`BoundedOvertakes`、`BufferReservedForPremium`、`NoDuplicateGuest`、CAS 状態遷移、および集計との突合を事後検査できます。
 - **合意用ドキュメントの鮮度検査**: コードや TLA+ を更新したあと `mise run spec:check -- --verify-freeze-unchanged` を実行すると、[docs/spec/](docs/spec/README.md) のどの仕様書や `human-freeze` ブロックを見直すべきかハッシュ差分で自動検知します。
 
+### 実験 5: TLA+ と Java の対応を機械で検査する
+
+仕様と実装の対応を、推論やレビューではなくツールで確かめます。詳細は [tools/tla2java/README.md](tools/tla2java/README.md) にあります。
+
+```bash
+# 純粋演算子: TLA+ から生成した Java と手書きの Java を、TLC が出した 6,574 ケースと照合する
+mise run tla2java:check
+./gradlew :backend-guarded:test --tests '*TlaConformanceUnitTest*'
+
+# 並行処理: 実際に動かしたときのステップを記録し、TLC が仕様どおりに再生できるかを検査する
+mise run trace:validate
+```
+
+確認するポイント:
+
+- `trace:validate` は、Java の `StepProbe` が記録した `lane.enqueue` / `lane.admit` / `tx.read` / `tx.decide` / `lane.release` を、`tools/tla2java/trace/trace-mapping.properties` の対応表で `Enqueue` / `Admit` / `Read` / `CasCommit` / `Release` へ写し、TLC に再生させます。30 回すべてが受理されます。
+- このゲートを作る過程で、仕様と実装の原子性のズレが 3 つ見つかり、仕様と実装を 1 対 1 に揃えました。うち 1 つは実害のあるバグでした。CAS 競合のあと、コミット枠の返却とキュー先頭への再投入が別々のステップだったため、その間に待機中の `PREMIUM` が追い越し回数に数えられずに出庫でき、追い越し上限 `K` が破れていました（TLC の反例と `PriorityAdmissionQueueUnitTest` で再現し、`releaseAndRequeue` で修正）。
+
 ## CI（GitHub Actions）
 
 `.github/workflows/ci.yml` が push と pull request ごとに次のゲートを強制します。
 
-- `backend`: `./gradlew check`（Spotless、ArchUnit、jqwik、両バックエンドのテスト）
+- `backend`: `./gradlew check`（Spotless、ArchUnit、jqwik、両バックエンドのテスト）のあと、記録した並行実行 30 回分のトレースが `OverbookingSafe` の振る舞いとして TLC で再生できること（`tools/tla2java/trace/validate.sh`）
 - `mutation`: `./gradlew :backend-guarded:pitest`
 - `frontend`: `npm ci` のあと `mise run test:frontend`（型検査と Vitest）
-- `spec`: `tlc:safe` が全探索で通ること、`OverbookingBug` が不変条件違反（TLC 終了コード 12）を報告すること、PlusCal の翻訳結果がコミット済みであること、`spec:check`、`logs:verify:test`
+- `spec`: `tlc:safe` が全探索で通ること、`OverbookingBug` が不変条件違反（TLC 終了コード 12）を報告すること、PlusCal の翻訳結果がコミット済みであること、`tla2java:check`（生成コードと TLC 期待値テーブルが最新であること）、`spec:check`、`logs:verify:test`
 
 ## `backend-naive` と `backend-guarded` の比較
 
@@ -188,12 +206,13 @@ curl -i -X POST http://localhost:8082/api/events/1/reservations \
 | 待機キューと優先制御 | なし | `PriorityAdmissionQueue`（`PREMIUM` 優先、追い越し上限 `K = 3`、CAS 競合時は先頭再投入） |
 | エラー設計 | `NaiveApiException` による個別 `ProblemDetail` | `OverbookingErrorCode`（5 種）+ `messages*.properties`（ja / en）+ RFC 9457 `ProblemDetail`（`errorCode`, `messageKey`） |
 | 構造化ログ | 標準ログのみ | Spring Boot 4.1.2 Logstash JSON + `OverbookingLogEvent`（7 種、`PRODUCTION` / `DIAGNOSTIC_DEBUG` 分離）+ `RequestTraceFilter` |
-| 品質ゲート | テスト 6 件のみ | Spotless + ArchUnit 5 ルール + jqwik 2 プロパティ + テスト 45 件 + PITest 98% (124/126) + GitHub Actions CI |
+| 品質ゲート | テスト 6 件のみ | Spotless + ArchUnit 5 ルール + jqwik 2 プロパティ + テスト 53 件 + PITest 98% (159/162) + TLA+ 照合（生成コード・TLC トレース検証）+ GitHub Actions CI |
 | 200 並列バースト結果 (実測例) | `200 / 110`（超過 +90、重複 10 名、予備枠侵入 91 件） | `101 / 110`（超過 0、重複 0、予備枠侵入 0、最大追い越し 3 / 3、CAS リトライ 166 回） |
 
 ## 設計メモ
 
-- **非トランザクション待機と単発 CAS コミットの分離**: `spec/OverbookingSafe.tla` の `AdmitAndRead` と `CasCommit` の分離に合わせ、`backend-guarded` では `PriorityAdmissionQueue` の待機を非トランザクションで行い、`ReservationCommitter` の単発 CAS 更新だけに `@Transactional` を付けています。待機中のスレッドが DB コネクションを占有しない構造です。
+- **非トランザクション待機と単発 CAS コミットの分離**: `backend-guarded` では `PriorityAdmissionQueue` の待機を非トランザクションで行い、`ReservationCommitter` の単発 CAS 更新だけに `@Transactional` を付けています。待機中のスレッドが DB コネクションを占有しない構造です。`spec/OverbookingSafe.tla` のラベルはこの原子性に 1 対 1 で合わせています（`Admit` = レーンのロック内の出庫、`Read` と `CasCommit` = 同じトランザクション内の読み取りと判定、`Release` = レーンのロック内の枠返却）。
+- **CAS 競合時の枠返却と再投入は 1 ステップ**: `PriorityAdmissionQueue.releaseAndRequeue` が、コミット枠の返却とキュー先頭への再投入を同じロック内で行います。別々に呼ぶと、キューから外れている間に待機中の `PREMIUM` が追い越し回数に数えられずに出庫でき、追い越し上限 `K` が破れます（TLC の反例と `PriorityAdmissionQueueUnitTest` で再現済み）。
 - **ブラウザ 6 接続制限への対処**: Chromium 等のブラウザは HTTP/1.1 で同一オリジンあたり最大 6 接続に制限します。200 並列バーストは各バックエンドの `POST /api/events/{eventId}/simulate` で Java 25 Virtual Threads から一斉投入することで真の並行負荷を再現しています。一方で `同名2並列` は 2 接続で足りるためブラウザから直接同時送信します。
 
 ## コマンド・API リファレンス
@@ -218,6 +237,10 @@ curl -i -X POST http://localhost:8082/api/events/1/reservations \
 | `mise run spec:confirm-freeze` | レビュー済みの `human-freeze` ブロックの `verified-hash` を更新する |
 | `mise run logs:verify` | 構造化 JSON ログを `OverbookingLogEvent` スキーマと TLA+ 不変条件に照らして事後検査する |
 | `mise run logs:verify:test` | `scripts/verify-log-trace.mjs` の単体テストを実行する |
+| `mise run tla2java:gen` | `OverbookingSafe` の純粋演算子から Java（`GeneratedPriorityScheduler`）を生成する |
+| `mise run tla2java:table` | 照合テスト用の TLC 期待値テーブルを作り直す |
+| `mise run tla2java:check` | 生成コードと TLC 期待値テーブルが最新かを検査する |
+| `mise run trace:validate` | 並行実行を記録し、各回が `OverbookingSafe` の振る舞いとして再生できるかを TLC で検査する |
 
 ### REST API（8081 / 8082 共通）
 
