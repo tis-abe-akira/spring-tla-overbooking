@@ -2,7 +2,7 @@
 
 このリポジトリの成果物は、ざっくり言えば「仕様メモ → TLA+ → Java」の順に作ります。ただし実際の流れは一方向ではありません。次の 3 本の流れが組み合わさっています。
 
-1. **下る流れ**: 仕様メモを TLA+ モデルにし、それをもとに Java を実装します。どの段階も、人が AI にプロンプトで指示して作っています。
+1. **下る流れ**: 仕様メモを TLA+ モデルにし、それをもとに Java を実装します。仕様メモは人が AI にプロンプトで指示して書きます。TLA+ と Java は、AI がスキル（手順書）に従って書きます。
 2. **答え合わせ**: TLA+ と Java が同じことを言っているかを機械で確かめます。
 3. **戻る流れ**: 業務担当が読む仕様書（`docs/spec/`）は、出来上がった TLA+、Java、画面から逆向きに生成します。
 
@@ -19,9 +19,9 @@ flowchart TD
     biz["⑤ 業務仕様書（読み物）<br/>docs/spec/"]
     drift{{"spec:check<br/>元ファイルが変わったら「古い」と知らせる"}}
 
-    memo -->|人と AI（プロンプト）で形式化| tla
+    memo -->|スキル formalize-spec| tla
     tla --> tlc
-    tla -->|人と AI（プロンプト）で実装| java
+    tla -->|スキル implement-from-spec| java
     java --> javagates
     tla --> match
     java --> match
@@ -38,7 +38,7 @@ flowchart TD
 
 ### ② 形式モデル（TLA+ / PlusCal）: `spec/*.tla`
 
-仕様メモのルールを、モデル検査できる形に書き直したものです。人が AI にプロンプトで指示して書きました。
+仕様メモのルールを、モデル検査できる形に書き直したものです。AI がスキル [`formalize-spec`](../.agents/skills/formalize-spec/SKILL.md) に従って書きます。スキルは、ルールごとに置き場所（不変条件、ガードなど）を決めること、PlusCal のラベルを Java のロックや SQL の単位と 1 対 1 にすること、新しい不変条件はガードを外すと TLC が違反を報告することを確かめることを求めます。
 
 - `OverbookingSafe.tla`: 守るべき正しい設計です。正式枠 2、予備枠 1、5 人という小さな規模で、TLC が起こりうる全ての実行順を調べます。安全性の不変条件と無飢餓（`Termination`）が成り立つことを確かめます（`mise run tlc:safe`）。
 - `OverbookingBug.tla`: ガードのない設計です。TLC が違反を見つけることを確かめます（`mise run tlc:bug`）。
@@ -50,7 +50,7 @@ flowchart TD
 
 ### ③ 実装: `backend-guarded`
 
-TLA+ モデルをもとに、人が AI にプロンプトで指示して書いた Java です。ツールによる生成ではありません。
+TLA+ モデルをもとに、AI がスキル [`implement-from-spec`](../.agents/skills/implement-from-spec/SKILL.md) に従って書く Java です。ツールによる生成ではありません。スキルは、演算子・ラベル・定数ごとに Java の置き場所を対応づけること、`StepProbe` と対応表を更新すること、下の④の答え合わせが通るまで終わらないこと（`trace:validate` は 3 回続けて 0 件の拒否）を求めます。
 
 - `domain/`: ルールの計算部分（`PriorityScheduler`、`OverbookingPolicy` など）
 - `service/`: 並行処理の手順（`PriorityAdmissionQueue`、`ReservationCommitter`、`EventReservationService`）
@@ -90,28 +90,27 @@ TLA+ もコードも読まない人が、業務ルールと画面を確認して
 作り方は 3 種類あります。
 
 - **プロンプト**: 人が AI に指示し、AI が推論で書きます。同じ指示でも毎回同じ結果になるとは限らず、再現性はありません。
-- **スキル**: AI が手順書（`.agents/skills/` の `SKILL.md`）に従って書きます。手順は固定されますが、中身は推論なので、結果は毎回同じとは限りません。
+- **スキル**: AI が手順書（`.agents/skills/` の `SKILL.md`）に従って書きます。手順と、終わる条件（どのゲートが通れば終わりか）が毎回同じになります。手順は固定されますが、中身は推論なので、結果は毎回同じとは限りません。
 - **ツール**: 決まった入力から決まった出力を作ります。何度実行しても同じ結果になります。
 
 | 成果物 | 作り方 | 機械による検査 |
 |---|---|---|
 | `spec/README.md`（仕様メモ） | プロンプト | なし（ここが出発点） |
-| `spec/*.tla` | プロンプト（PlusCal から TLA+ への翻訳はツール） | TLC |
-| `backend-guarded` の Java | プロンプト | Java だけのゲート、④ の答え合わせ |
-| `tools/tla2java/*.properties`（TLA+ と Java の対応表） | プロンプト | ④ の答え合わせが通るか |
+| `spec/*.tla` | スキル（`formalize-spec`。PlusCal から TLA+ への翻訳はツール） | TLC |
+| `backend-guarded` の Java | スキル（`implement-from-spec`） | Java だけのゲート、④ の答え合わせ |
+| `tools/tla2java/*.properties`（TLA+ と Java の対応表） | スキル（`implement-from-spec`） | ④ の答え合わせが通るか |
 | `domain/generated/` の Java | ツール（`tools/tla2java`） | `tla2java:check`（最新か）、`TlaConformanceUnitTest` |
 | `docs/spec/` | スキル（`write-business-spec`） | `spec:check` |
 | `docs/spec/` の `human-freeze` ブロック | 人が直接書く | `spec:check`（元が変わったら見直しを求める） |
 
-`spec/*.tla` と Java はどちらもプロンプトで作るので、作る過程に再現性はありません。その代わりに、出来上がったものを TLC、Java のゲート、④ の答え合わせで機械的に検査しています。作り方が毎回違っても、検査に通らないものは受け入れません。
+スキルにしても、中身を書くのは AI の推論なので、出来上がるものは毎回同じとは限りません。スキルで揃うのは、手順と終わる条件です。出来上がったものは TLC、Java のゲート、④ の答え合わせで機械的に検査し、通らないものは受け入れません。スキルにしたことで結果がどれだけ揃うかは、実験用ブランチ `exp/skill-effect` で試しています。
 
 ## ルールを 1 つ変えるときの順番
 
-1. `spec/README.md` の仕様メモを直します。
-2. `spec/OverbookingSafe.tla` を直し、`mise run tlc:safe` で全状態を調べます。PlusCal を変えたら翻訳結果もコミットします。
-3. 純粋な演算子を変えたら、`mise run tla2java:gen` と `mise run tla2java:table` で生成コードと期待値を作り直します。
-4. Java を直し、`./gradlew :backend-guarded:check` と `mise run trace:validate` を通します。
-5. `write-business-spec` で `docs/spec/` を作り直し、`mise run spec:check` を通します。
+1. `spec/README.md` の仕様メモを直します（プロンプト）。
+2. スキル `formalize-spec` で TLA+ モデルを直し、TLC のゲートを通します。
+3. スキル `implement-from-spec` で Java を直し、Java のゲートと④の答え合わせを通します。
+4. スキル `write-business-spec` で `docs/spec/` を作り直し、`mise run spec:check` を通します。
 
 ## CI での対応
 

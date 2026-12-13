@@ -28,7 +28,7 @@ AI コーディングエージェントの普及にともない、「仕様駆�
 
 > 単一カウンタの上限チェックだけなら、更新処理は `UPDATE events SET reserved_count = reserved_count + 1 WHERE id = ? AND reserved_count < ?` の SQL 1 文で完結するため、わざわざ TLA+ や楽観ロックを持ち出す必要性が薄い。
 
-形式手法や複数のテスト技法を使う価値が出るのは、**複数の制約が同時に絡み合う仕様**を扱う場面です。そこで v2 では次の 4 つの要件を追加しました（ポリシー・エラーカタログ・構造化ログ仕様の要点は [spec/README.md](../spec/README.md) の 75 行にまとめています）。
+形式手法や複数のテスト技法を使う価値が出るのは、**複数の制約が同時に絡み合う仕様**を扱う場面です。そこで v2 では次の 4 つの要件を追加しました（ポリシー・エラーカタログ・構造化ログ仕様の要点は [spec/README.md](../spec/README.md) の 77 行にまとめています）。
 
 1. **枠構成（実務寄りの規模）:** 正式枠 `100` 席 + 予備（オーバーブッキング許容）枠 `10` 席 = 合計上限 `110` 席とし、1 回の実験で 200 並列のリクエストを同時投入する。
 2. **ランク別の予備枠解放:** 申込者を `PREMIUM`（5%）と `STANDARD`（95%）に分ける。正式枠 `100` 席は両ランクに開放するが、予備枠 `+10` 席は **`PREMIUM` にだけ開放**する。
@@ -45,9 +45,9 @@ AI コーディングエージェントの普及にともない、「仕様駆�
 
 | 観点 | 非構造化 Markdown 仕様 + LLM レビュー型 | 形式手法 (TLA+) + 決定論的ゲート型（今回） |
 | --- | --- | --- |
-| 仕様書の分量と保守性 | 網羅しようとすると文書が肥大化し、コードとの同期が崩れやすい | ポリシー・エラー・ログ仕様を `spec/README.md` の 75 行に絞り、並行仕様の核を `OverbookingSafe.tla`（367 行、自動変換部含む）に集約 |
-| 抜け漏れ・並行バグの発見 | 人間・LLM の読み落としが起きる（確率的） | TLC が有限範囲の全インターリーブ（今回 24,594 固有状態）を 1 秒で全探索（決定論的） |
-| 実装の品質保証 | コードレビューやスポット的な単体テスト頼みになりやすい | jqwik、PITest、ArchUnit、Spotless、42 件の自動テストと 200 並列テスト、さらに実ログ検証の多層ゲートで機械判定する |
+| 仕様書の分量と保守性 | 網羅しようとすると文書が肥大化し、コードとの同期が崩れやすい | ポリシー・エラー・ログ仕様を `spec/README.md` の 77 行に絞り、並行仕様の核を `OverbookingSafe.tla`（384 行、自動変換部含む）に集約 |
+| 抜け漏れ・並行バグの発見 | 人間・LLM の読み落としが起きる（確率的） | TLC が有限範囲の全インターリーブ（今回 99,440 固有状態）を約 5 秒で全探索（決定論的） |
+| 実装の品質保証 | コードレビューやスポット的な単体テスト頼みになりやすい | jqwik、PITest、ArchUnit、Spotless、53 件の自動テストと 200 並列テスト、実ログ検証、さらに TLA+ と Java の突き合わせの多層ゲートで機械判定する |
 | AI エージェントとの相性 | LLM や人間のレビュー指摘が曖昧だと、AI エージェントの修正が堂々巡りしやすい | ArchUnit の `.because()`、PITest の生存変異、TLC の反例トレースが、そのまま AI への具体的な修正指示になる |
 | 導入のハードル | 低い（自然言語で誰でも書き始められる） | 中から高（TLA+ 記法やツール設定の学習コストがかかる） |
 | 業務担当者との合意形成 | 得意（関係者がそのまま読める） | **弱点**（TLA+ の仕様書を直接読める関係者は少ない。6 章で対策を扱う） |
@@ -58,7 +58,7 @@ AI コーディングエージェントの普及にともない、「仕様駆�
 
 ## 4. 決定論的ゲートと実測結果
 
-今回の `backend-guarded` では、1 つのツールにすべての検証を背負わせるのではなく、役割の違うゲートを重ねました（冒頭の図に示した 5 層に加えて、稼働後の実行ログを事後検査する層 6 を独立ツールとして切り出しています）。
+今回の `backend-guarded` では、1 つのツールにすべての検証を背負わせるのではなく、役割の違うゲートを重ねました（冒頭の図に示した 5 層に加えて、稼働後の実行ログを事後検査する層 6 と、TLA+ と Java の対応を機械で突き合わせる層 7 を追加しています）。
 
 ```text
 [1] TLA+ / PlusCal (spec/)       : 並行プロトコルの安全性と無飢餓を小規模モデルで全状態探索する
@@ -67,14 +67,15 @@ AI コーディングエージェントの普及にともない、「仕様駆�
 [4] ArchUnit / Spotless          : 層違反、エラー定義の分散、トランザクション境界漏れをビルド時に遮断する
 [5] 200 並列実 DB テスト + 比較 UI : 実 SQL、DB UNIQUE 制約、Virtual Threads による実動作を検証する
 [6] verify-log-trace (CLI)       : サーバーが出力した実構造化ログを、TLA+ 不変条件に照らして事後検査する
+[7] tla2java / trace validation  : TLA+ の演算子と Java の答え、Java の実行記録と TLA+ のステップを突き合わせる
 ```
 
-### 層 1: TLA+ / PlusCal（24,594 固有状態を 1 秒で全探索）
+### 層 1: TLA+ / PlusCal（99,440 固有状態を約 5 秒で全探索）
 
 TLA+ では、アプリと同じ 200 件ではなく最小スケール（正式枠 2 + 予備枠 1、追い越し上限 `MaxOvertakes = 1`、重複名 `"alice"` を含む 5 ワーカー、同時 CAS 実行枠 2）で全実行順序を探索しました。
 
 - **ガードなし (`mise run tlc:bug`):** 終了コード `12`（0 秒）。わずか 5 状態の反例トレースで、`s1` と `s2`（どちらも `"alice"`）が未予約を確認した直後に両方確定してしまう `NoDuplicateGuest` の TOCTOU 違反を即座に検出しました。
-- **ガードあり (`mise run tlc:safe`):** 終了コード `0`（1 秒）。**52,436 生成状態・24,594 固有状態・深さ 18** を全探索し、8 つの安全性不変条件（`WithinAllowedLimit`、`BufferReservedForPremium`、`NoDuplicateGuest`、`BoundedOvertakes`、`VersionMatchesReservedCount`、`FullImpliesTierLimitReached`、`DuplicateImpliesGuestBooked`、`TypeOK`）と無飢餓・終了性（`Termination`）のすべてをエラー 0 で通過しました。
+- **ガードあり (`mise run tlc:safe`):** 終了コード `0`（約 5 秒）。**233,220 生成状態・99,440 固有状態・深さ 26** を全探索し、8 つの安全性不変条件（`WithinAllowedLimit`、`BufferReservedForPremium`、`NoDuplicateGuest`、`BoundedOvertakes`、`VersionMatchesReservedCount`、`FullImpliesTierLimitReached`、`DuplicateImpliesGuestBooked`、`TypeOK`）と無飢餓・終了性（`Termination`）のすべてをエラー 0 で通過しました。当初は 24,594 固有状態でしたが、後述の層 7 でモデルのステップを Java のロックや SQL の単位に合わせて分け直したため、状態数が増えています。
 
 #### 実験中の学び: 「書いただけで守っていない TLA+ 不変条件」に気づいた話
 
@@ -88,17 +89,16 @@ TLA+ では、アプリと同じ 200 件ではなく最小スケール（正式�
 
 その通りです。TLA+ が検証するのは抽象モデルであり、Java のバイトコードまでは検査しません。そこで本リポジトリでは、モデルと Java 実装のあいだで仕様が食い違わないよう、次の 3 つの対策を取りました。
 
-1. **1 対 1 の構造対応:** `OverbookingSafe.tla` の純粋関数 `NextEligibleIndex` と `UpdateOvertaken` のロジックを、Spring 非依存の [PriorityScheduler.java](../backend-guarded/src/main/java/com/example/overbooking/guarded/domain/PriorityScheduler.java)（87 行）にそのまま対応づけて実装し、枠判定ロジックも [OverbookingPolicy.java](../backend-guarded/src/main/java/com/example/overbooking/guarded/domain/OverbookingPolicy.java)（58 行）へ切り出しました。さらに TLA+ 上で `AdmitAndRead`（待機）と `CasCommit`（確定）を分離した設計に合わせ、待機キュー（[PriorityAdmissionQueue.java](../backend-guarded/src/main/java/com/example/overbooking/guarded/service/PriorityAdmissionQueue.java)）を非トランザクションにし、DB を更新する単発 CAS 処理（[ReservationCommitter.java](../backend-guarded/src/main/java/com/example/overbooking/guarded/service/ReservationCommitter.java)）側だけに `@Transactional` を付けました。これにより「ロック待ちのあいだ DB コネクションを握りつぶす」実務上のバグを構造で防いでいます。
+1. **1 対 1 の構造対応:** `OverbookingSafe.tla` の純粋関数 `NextEligibleIndex` と `UpdateOvertaken` のロジックを、Spring 非依存の [PriorityScheduler.java](../backend-guarded/src/main/java/com/example/overbooking/guarded/domain/PriorityScheduler.java)（87 行）にそのまま対応づけて実装し、枠判定ロジックも [OverbookingPolicy.java](../backend-guarded/src/main/java/com/example/overbooking/guarded/domain/OverbookingPolicy.java)（63 行）へ切り出しました。さらに TLA+ 上で待機キューのステップ（`Enqueue`・`Admit`・`Release`）と DB のステップ（`Read`・`CasCommit`）を分離した設計に合わせ、待機キュー（[PriorityAdmissionQueue.java](../backend-guarded/src/main/java/com/example/overbooking/guarded/service/PriorityAdmissionQueue.java)）を非トランザクションにし、DB を更新する単発 CAS 処理（[ReservationCommitter.java](../backend-guarded/src/main/java/com/example/overbooking/guarded/service/ReservationCommitter.java)）側だけに `@Transactional` を付けました。これにより「ロック待ちのあいだ DB コネクションを握りつぶす」実務上のバグを構造で防いでいます。
 2. **jqwik への不変条件の移植:** TLA+ で検証した 4 つの不変条件（合計上限の遵守、予備枠の `PREMIUM` 限定、重複禁止、追い越し回数 `<= K`）を [OverbookingPolicyPropertyTest.java](../backend-guarded/src/test/java/com/example/overbooking/guarded/OverbookingPolicyPropertyTest.java) にそのまま実装し、任意の枠数と 5:95 のランダム入力列で検証しました。
 3. **PITest によるミューテーションテスト (`mise run mutation:guarded`):** PITest を使って Java バイトコード上の `<` を `<=` に変えたり条件分岐を反転させたりし、既存のテスト群がその意図的なバグ（変異）を本当に検出できるかを実測しました（合格閾値 `85%`）。
 
 ```text
->> Line Coverage (for mutated classes only): 200/206 (97%)
->> Generated 118 mutations Killed 116 (98%)
->> Mutations with no coverage 0. Test strength 98%
+>> Line Coverage (for mutated classes only): 240/248 (97%)
+>> Generated 162 mutations Killed 159 (98%)
 ```
 
-`OverbookingErrorCode`、`OverbookingLogEvent`、`RequestTraceFilter`、`AdmissionDecisionSnapshot`、`PriorityScheduler.dequeueNext`、`OverbookingPolicy`、`EventState` に注入した変異は **100% 検出し**、対象クラス全体でも **118 件中 116 件（98%）** を検出しました（テスト未到達の変異は 0 件です）。なお Java 25 と Spring Boot 4.1.2（JUnit 6.0.3 BOM）の組み合わせでは `info.solidsoft.pitest` が古い `junit-platform-launcher` を引き込むため、`addJUnitPlatformLauncher.set(false)` の指定が必要になる点も、実機検証で見つけて解消した実務上の注意点です。
+対象クラス全体で **162 件中 159 件（98%）** を検出しました。生き残った 3 件は、待機中の割り込み処理にある `signalAll` の 1 件と、変えても結果が同じになる等価変異の 2 件です。なお Java 25 と Spring Boot 4.1.2（JUnit 6.0.3 BOM）の組み合わせでは `info.solidsoft.pitest` が古い `junit-platform-launcher` を引き込むため、`addJUnitPlatformLauncher.set(false)` の指定が必要になる点も、実機検証で見つけて解消した実務上の注意点です。
 
 ### 層 4: ArchUnit と Spotless（「あとから構造が崩れる」を防ぐ）
 
@@ -162,7 +162,7 @@ TLA+ では、アプリと同じ 200 件ではなく最小スケール（正式�
 | `PREMIUM_OVERTAKE` | 9 | 後続 `PREMIUM` が `STANDARD` を追い越して先行 |
 | `STANDARD_AHEAD_OF_BLOCKING_STANDARD` | 3 | `K = 3` 到達 `STANDARD` より前にいる `STANDARD` を FIFO 順で消化 |
 
-テスト全体としては `mise run test:guarded` で **42 / 42 テスト**、`mise run test:naive` で **6 / 6 テスト**、`mise run test:frontend` で **21 / 21 テスト（`tsc --noEmit` エラー 0）** がすべて通過しています。
+テスト全体としては `mise run test:guarded` で **53 / 53 テスト**、`mise run test:naive` で **6 / 6 テスト**、`mise run test:frontend` で **21 / 21 テスト（`tsc --noEmit` エラー 0）** がすべて通過しています。
 
 ### 層 5: Java 25 Virtual Threads と比較 UI による実起動検証
 
@@ -242,6 +242,36 @@ summary cross-checks: 4/4 matched
 4. **200 件バーストだけでは、予備枠 10 件のうち 1 件しか使われなかった。** バースト内の `PREMIUM` 10 人のうち 9 人は優先処理によって正式枠（`BASE_CAPACITY` 100 枠）が埋まる前に入り、予備枠（`PREMIUM_BUFFER`）を使ったのは終盤に入場した 1 人（`SimGuest-Prem-004`）だけでした（ログ内のもう 1 件はバースト後に手動で追加した分です）。`PREMIUM` を優先して早く処理すると正式枠を先に消費するため、予備枠の出番が減ります。この負荷条件で「予備枠 10 件が多すぎないか」「本当に必要か」はツールやモデル検査では決められず、業務側で妥当性（Validation）を判断すべき論点です。
 5. **集計ログと個別ログの突合で、記録漏れも検知できる。** バースト終了時の `simulation_completed` が報告した集計（確定 101、満席 89、重複 10、CAS 再試行 211）は、`DEBUG` の確定判断ログを 1 行ずつ集計した値と 4 項目すべてで一致しました。結果のサマリーだけでなく途中の判断ログも残して突き合わせられるようにすると、集計バグやログの欠落も事後に見つけられます。
 
+
+
+### 層 7: TLA+ と Java が同じことを言っているかを機械で突き合わせる
+
+層 1〜6 には、構造上の弱点が 1 つ残っていました。TLA+ はモデルだけを検査し、Java のテストは Java だけを検査します。**「モデルと Java が同じ手順を踏んでいるか」を確かめるものが、どこにもありませんでした。** 層 2・3 で書いた「1 対 1 の構造対応」も、実際には AI と人が TLA+ を読んで推論で書いたものです。そこで、この対応自体を機械で検査する仕組みを 2 つ作りました（[tools/tla2java/README.md](../tools/tla2java/README.md)）。
+
+#### 純粋な演算子: ルールベースで Java を生成し、TLC の答えと照合する
+
+`NextEligibleIndex`（次に誰を入れるか）のように、入力から答えを返すだけの計算は、決まったルールで Java に翻訳できます。`tools/tla2java` は TLA+ の構文木をノードごとの固定ルールで Java に変換し、ルールの無い構文に出会うと推測せずに止まります。そのうえで TLC に 6,574 通りの小さな入力で `NextEligibleIndex` を計算させ、生成した Java と手書きの `PriorityScheduler` の両方がその答えと一致するかを JUnit で確かめています。本番で動くのは手書きのほうで、生成コードは答え合わせ役です。変換ルールをわざと 5 通り壊すと、5 通りともこの照合で検出されました。
+
+#### 並行処理の手順: Java の実行記録を TLC に再生させる（trace validation）
+
+手順（ステップ）のほうは、ロックやトランザクションの範囲という設計判断を含むため、ルールで翻訳できません。そこで逆向きに、**実際に動かした Java の記録が、TLA+ のステップの並びとして説明できるか**を TLC に判定させました。Java の `StepProbe` がロックの中や SQL の直後で手順を記録し、小さなイベントに 8 件を同時に投げた記録を 30 回分取ります。記録を並べ直して TLA+ のステップに写し、TLC が最後まで再生できれば合格です。
+
+このゲートを作る過程で、**モデルと Java の「どこまでを一度にやるか」のズレが 4 つ**見つかりました。
+
+1. モデルでは「キューから出る」と「DB を読む」が 1 ステップでしたが、Java では別々でした。
+2. CAS 競合のあと、Java は「コミット枠を返す」と「キューの先頭に戻る」を別々のロックで行っていました。**これは実害のあるバグでした。** その隙間に待機中の `PREMIUM` が入ると、追い越し回数に数えられないまま `STANDARD` を追い越せるため、追い越し上限 `K` が破れます。モデルのステップを Java に合わせて分けると TLC がすぐに反例を出し、単体テストでも再現できました。Java 側で 2 つを 1 回のロックで行うように直しています。
+3. 確定時の判定順（重複の確認と CAS の確認のどちらが先か）が、モデルと Java で逆でした。
+4. モデルの `Read` はイベントの行と「その人が予約済みか」を一度に読みますが、Java は 2 回のクエリに分けていました。これは CI で約 7% の確率でしか起きず（手元では 180 本中 12 本）、ゲートを入れてしばらく経ってから見つかりました。判定結果は正しかったので実害はありませんでしたが、1 本の SQL にまとめ、300 本の記録で 0 件になることを確かめています。
+
+古い Java（ズレ 2 が残った版）に戻すと、30 本すべてが不合格になります。対応表をわざと 9 通り間違えた検査では、5 通りを弾き、3 通りは正しい対応表と同じ意味でした。残る 1 通りは、記録時の追い越し上限を 1 にすることで検出できるようにしました。
+
+#### 推論で書いた対応表を、機械が検査する
+
+対応表（どの Java の記録をどの TLA+ のステップに写すか）は、人と AI が書きます。試しに、答えを見せずに別の AI エージェントに対応表を書かせたところ、手で書いたものと同じものを一度で出しました。ただし、ツールを読めば答えがほぼ 1 つに決まる問題だったので、推論が賢いという証拠にはなりません。大事なのは、**推論で書いたものでも、それを検査するゲートがあれば受け入れてよい**ことです。
+
+#### 番外: TLA+ を使わずに同じバグを見つけられるか
+
+「Java のアサートで約束を書けば、TLA+ は要らないのでは」という疑問も試しました（実験用ブランチ `exp/no-tla-interleaving`）。スレッドの実行順を制御しながら探索するツール [Fray](https://github.com/cmu-pasta/fray) を使い、「`STANDARD` が待っている間に、後から来た `PREMIUM` が入れるのは `K` 件まで」を Java のアサートで書くと、ズレ 2 のバグは 1〜5 回目の試行で見つかりました。普通のスレッドで同じテストを 2,000 回繰り返すと、6 回中 2 回は見逃しました。ただし、テストはバグを知ったあとに書いたので公平な比較ではありません。Fray は書いたワークロードの範囲しか調べず、「いつか必ず終わる」のような性質も扱えません。小さな部品なら Java のアサートと探索ツールで戦える一方、何を約束として書くべきかを考える過程には TLA+ が効いた、というのが今の見立てです。
 
 ---
 
