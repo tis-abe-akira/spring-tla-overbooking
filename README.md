@@ -269,6 +269,8 @@ mise run trace:validate
 | `exp/sdd-only` | なし（orphan） | `main` のコードを一切参照せず、SDD（要件・設計ドキュメントとテスト）だけで予約キャンセル機能を作った対照群 | [docs/blog-draft.md](docs/blog-draft.md) の予約キャンセル対照実験 |
 | `exp/formal-cancel` | PR #15 マージ後の `main` | 同じキャンセル機能を、TLA+ モデルと決定的ゲート（jqwik、PITest、ArchUnit、`spec:check` など）を通して作った実験群 | 同上 |
 | `exp/no-tla-interleaving` | PR #19 マージ後の `main` | TLA+ を使わず、Java のアサートと [Fray](https://github.com/cmu-pasta/fray) でスレッドの実行順を探索して、CAS 再試行時の追い越し上限バグを見つけられるか試したもの | ブランチ内の README「実験 6」 |
+| `exp/skill-effect` | `docs/experiment-branches` に PR #21 の修正を取り込んだもの | スキル `formalize-spec` / `implement-from-spec` に従って、AI エージェントに「満席なら待機キューに入る前に 409 を返す」ルールを追加させたもの | ブランチ内の [docs/experiments/skill-effect.md](https://github.com/tis-abe-akira/spring-tla-overbooking/blob/exp/skill-effect/docs/experiments/skill-effect.md) |
+| `exp/skill-effect-control` | 同上 | 同じ課題を、スキルなし（スキルのファイルも削除）でやらせた対照群 | 同上 |
 
 `exp/no-tla-interleaving` の要点です。
 

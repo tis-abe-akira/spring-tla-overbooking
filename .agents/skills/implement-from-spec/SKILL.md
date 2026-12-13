@@ -33,6 +33,8 @@ The hand-written method stays the one production calls; the generated one is the
 
 Implement each label as its atomic unit from the map. Inside that unit (under the lock, or right after the statement) call `StepProbe.record` once, with the fields the label reads or writes. Update `tools/tla2java/trace/trace-mapping.properties` so the probe step maps to the label and its fields map to the model's variables.
 
+When a step makes a decision (accept, reject, choose), give it a `DIAGNOSTIC_DEBUG` entry in `OverbookingLogEvent` and teach `scripts/verify-log-trace.mjs` to check it against the model's rule, so real logs can be checked after the fact (`mise run logs:verify`).
+
 ### 4. Tests
 
 - A unit test per rule in the ledger from `formalize-spec`, named for the rule.
@@ -47,9 +49,10 @@ Every test must go **red** when the code it guards is broken: break the guard on
 2. `mise run tla2java:check`: generated Java and the TLC table are current.
 3. `mise run trace:validate` **three times in a row**: every run prints `0 rejected`. One run records only 30 traces; an atomicity gap that appears in a few percent of runs needs more.
 4. `./gradlew :backend-guarded:pitest`: the mutation threshold holds.
-5. `mise run spec:check`: when it reports `STALE_SPEC`, run the `write-business-spec` skill and check again.
+5. `mise run logs:verify:test`: the log verifier's own tests pass.
+6. `mise run spec:check`: when it reports `STALE_SPEC`, run the `write-business-spec` skill and check again.
 
-Done when all five hold with no edits after them.
+Done when all six hold with no edits after them.
 
 ## When a gate stays red
 
