@@ -2,7 +2,7 @@
 
 このリポジトリの成果物は、ざっくり言えば「仕様メモ → TLA+ → Java」の順に作ります。ただし実際の流れは一方向ではありません。次の 3 本の流れが組み合わさっています。
 
-1. **下る流れ**: 人が書いた仕様メモを TLA+ モデルにし、それをもとに Java を実装します。
+1. **下る流れ**: 仕様メモを TLA+ モデルにし、それをもとに Java を実装します。どの段階も、人が AI にプロンプトで指示して作っています。
 2. **答え合わせ**: TLA+ と Java が同じことを言っているかを機械で確かめます。
 3. **戻る流れ**: 業務担当が読む仕様書（`docs/spec/`）は、出来上がった TLA+、Java、画面から逆向きに生成します。
 
@@ -19,9 +19,9 @@ flowchart TD
     biz["⑤ 業務仕様書（読み物）<br/>docs/spec/"]
     drift{{"spec:check<br/>元ファイルが変わったら「古い」と知らせる"}}
 
-    memo -->|人が形式化| tla
+    memo -->|人と AI（プロンプト）で形式化| tla
     tla --> tlc
-    tla -->|人が実装| java
+    tla -->|人と AI（プロンプト）で実装| java
     java --> javagates
     tla --> match
     java --> match
@@ -34,11 +34,11 @@ flowchart TD
 
 ### ① 仕様メモ（自然言語）: `spec/README.md`
 
-人が書く出発点です。枠の数（正式枠 100、予備枠 10）、ランクごとのルール、追い越し上限 `K`、重複予約の禁止、エラーカタログ、構造化ログの仕様が書かれています。
+出発点です。人と AI がプロンプトのやり取りで書いています。枠の数（正式枠 100、予備枠 10）、ランクごとのルール、追い越し上限 `K`、重複予約の禁止、エラーカタログ、構造化ログの仕様が書かれています。
 
 ### ② 形式モデル（TLA+ / PlusCal）: `spec/*.tla`
 
-仕様メモのルールを、モデル検査できる形に人が書き直したものです。
+仕様メモのルールを、モデル検査できる形に書き直したものです。人が AI にプロンプトで指示して書きました。
 
 - `OverbookingSafe.tla`: 守るべき正しい設計です。正式枠 2、予備枠 1、5 人という小さな規模で、TLC が起こりうる全ての実行順を調べます。安全性の不変条件と無飢餓（`Termination`）が成り立つことを確かめます（`mise run tlc:safe`）。
 - `OverbookingBug.tla`: ガードのない設計です。TLC が違反を見つけることを確かめます（`mise run tlc:bug`）。
@@ -50,7 +50,7 @@ flowchart TD
 
 ### ③ 実装: `backend-guarded`
 
-TLA+ モデルを読んで人（と AI）が書いた Java です。生成ではなく手書きです。
+TLA+ モデルをもとに、人が AI にプロンプトで指示して書いた Java です。ツールによる生成ではありません。
 
 - `domain/`: ルールの計算部分（`PriorityScheduler`、`OverbookingPolicy` など）
 - `service/`: 並行処理の手順（`PriorityAdmissionQueue`、`ReservationCommitter`、`EventReservationService`）
@@ -68,7 +68,7 @@ Java だけで完結するゲートは次のとおりです（どれも `./gradl
 
 ### ④ 答え合わせ: TLA+ と Java の突き合わせ
 
-③ の Java は人が書いたものなので、② の TLA+ と食い違っていないかを機械で確かめます。対象ごとに方法が違います。
+③ の Java は AI の推論で書いたもので、ツールで変換したものではありません。そのため、② の TLA+ と食い違っていないかを機械で確かめます。対象ごとに方法が違います。
 
 | 対象 | 方法 | コマンド |
 |---|---|---|
@@ -85,17 +85,25 @@ TLA+ もコードも読まない人が、業務ルールと画面を確認して
 - 各文書の 1 行目に、元になったファイルの指紋（ハッシュ）が入っています。元のファイルが変わると `mise run spec:check` が「この文書は古い」と知らせます。
 - コードから読み取れない背景や判断理由は、人が `human-freeze` ブロックに書きます。再生成しても書き換わりません。
 
-## 誰が書き、何を機械が作るか
+## 誰が、どうやって作るか
 
-| 成果物 | 作り手 | 機械による検査 |
+作り方は 3 種類あります。
+
+- **プロンプト**: 人が AI に指示し、AI が推論で書きます。同じ指示でも毎回同じ結果になるとは限らず、再現性はありません。
+- **スキル**: AI が手順書（`.agents/skills/` の `SKILL.md`）に従って書きます。手順は固定されますが、中身は推論なので、結果は毎回同じとは限りません。
+- **ツール**: 決まった入力から決まった出力を作ります。何度実行しても同じ結果になります。
+
+| 成果物 | 作り方 | 機械による検査 |
 |---|---|---|
-| `spec/README.md`（仕様メモ） | 人 | なし（ここが出発点） |
-| `spec/*.tla` | 人 | TLC |
-| `backend-guarded` の Java | 人と AI | Java だけのゲート、④ の答え合わせ |
-| `domain/generated/` の Java | `tools/tla2java`（ルールベース） | `tla2java:check`（最新か）、`TlaConformanceUnitTest` |
-| `tools/tla2java/*.properties`（TLA+ と Java の対応表） | 人（AI が提案してもよい） | ④ の答え合わせが通るか |
-| `docs/spec/` | AI（`write-business-spec`） | `spec:check` |
-| `docs/spec/` の `human-freeze` ブロック | 人 | `spec:check`（元が変わったら見直しを求める） |
+| `spec/README.md`（仕様メモ） | プロンプト | なし（ここが出発点） |
+| `spec/*.tla` | プロンプト（PlusCal から TLA+ への翻訳はツール） | TLC |
+| `backend-guarded` の Java | プロンプト | Java だけのゲート、④ の答え合わせ |
+| `tools/tla2java/*.properties`（TLA+ と Java の対応表） | プロンプト | ④ の答え合わせが通るか |
+| `domain/generated/` の Java | ツール（`tools/tla2java`） | `tla2java:check`（最新か）、`TlaConformanceUnitTest` |
+| `docs/spec/` | スキル（`write-business-spec`） | `spec:check` |
+| `docs/spec/` の `human-freeze` ブロック | 人が直接書く | `spec:check`（元が変わったら見直しを求める） |
+
+`spec/*.tla` と Java はどちらもプロンプトで作るので、作る過程に再現性はありません。その代わりに、出来上がったものを TLC、Java のゲート、④ の答え合わせで機械的に検査しています。作り方が毎回違っても、検査に通らないものは受け入れません。
 
 ## ルールを 1 つ変えるときの順番
 
