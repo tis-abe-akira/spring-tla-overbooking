@@ -264,7 +264,7 @@ mise run trace:validate
 | ブランチ | 分岐元 | 中身 | 結果の記録 |
 |---|---|---|---|
 | `exp/sdd-only` | なし（orphan） | `main` のコードを一切参照せず、SDD（要件・設計ドキュメントとテスト）だけで予約キャンセル機能を作った対照群 | [docs/blog-draft.md](docs/blog-draft.md) の予約キャンセル対照実験 |
-| `exp/formal-cancel` | PR #18 マージ前の `main` | 同じキャンセル機能を、TLA+ モデルと決定的ゲート（jqwik、PITest、ArchUnit、`spec:check` など）を通して作った実験群 | 同上 |
+| `exp/formal-cancel` | PR #15 マージ後の `main` | 同じキャンセル機能を、TLA+ モデルと決定的ゲート（jqwik、PITest、ArchUnit、`spec:check` など）を通して作った実験群 | 同上 |
 | `exp/no-tla-interleaving` | PR #19 マージ後の `main` | TLA+ を使わず、Java のアサートと [Fray](https://github.com/cmu-pasta/fray) でスレッドの実行順を探索して、CAS 再試行時の追い越し上限バグを見つけられるか試したもの | ブランチ内の README「実験 6」 |
 
 `exp/no-tla-interleaving` の要点です。
