@@ -273,6 +273,7 @@ mise run trace:validate
 | `exp/skill-effect` | `docs/experiment-branches` に PR #21 の修正を取り込んだもの | スキル `formalize-spec` / `implement-from-spec` に従って、AI エージェントに「満席なら待機キューに入る前に 409 を返す」ルールを追加させたもの | ブランチ内の [docs/experiments/skill-effect.md](https://github.com/tis-abe-akira/spring-tla-overbooking/blob/exp/skill-effect/docs/experiments/skill-effect.md) |
 | `exp/skill-effect-control` | 同上 | 同じ課題を、スキルなし（スキルのファイルも削除）でやらせた対照群 | 同上 |
 | `exp/sleeping-barber` | `feat/generic-skills`（PR #22） | 題材に依存しない形にしたスキルを、そのまま別の題材（居眠り床屋）に使ったもの。仕様メモから TLA+、Java、テストまで作った | ブランチ内の [barbershop/EXPERIMENT.md](https://github.com/tis-abe-akira/spring-tla-overbooking/blob/exp/sleeping-barber/barbershop/EXPERIMENT.md) |
+| `exp/sleeping-barber-v2` | なし（orphan） | PR #23 で改善したスキルと仕様メモだけを、前提知識のないサブエージェント 2 体に別々に渡し、居眠り床屋を作らせたもの。判定基準は実行前に固定し、実験者がゲートの再実行とバグの仕込みで検査した。結論は「有効」 | ブランチ直下の [README.md](https://github.com/tis-abe-akira/spring-tla-overbooking/blob/exp/sleeping-barber-v2/README.md) |
 
 `exp/no-tla-interleaving` の要点です。
 
