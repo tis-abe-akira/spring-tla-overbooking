@@ -47,8 +47,11 @@ public class ReservationCommitter {
 
     @Transactional
     public CommitAttempt tryCommit(long eventId, String normalizedGuestName, ApplicantTier tier) {
-        EventState event = eventRepository.findById(eventId).orElseThrow(() -> new EventNotFoundException(eventId));
-        boolean alreadyBooked = reservationRepository.existsByEventIdAndGuestName(eventId, normalizedGuestName);
+        EventRepository.CommitSnapshot snapshot = eventRepository
+                .findForCommit(eventId, normalizedGuestName)
+                .orElseThrow(() -> new EventNotFoundException(eventId));
+        EventState event = snapshot.event();
+        boolean alreadyBooked = snapshot.guestBooked();
         probe.record(
                 "tx.read",
                 Map.of(
