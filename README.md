@@ -256,3 +256,19 @@ mise run trace:validate
 
 - `X-Request-Id`: 任意のトレース ID（英数字と `._:-`、最大 64 文字）を受け取り、レスポンスヘッダーおよび構造化ログの MDC（`requestId`）へ反映する。未指定または不正値の場合は UUID を自動発行する。
 - `Accept-Language`: `en` を指定すると RFC 9457 `ProblemDetail` の `title` と `detail` を `messages_en.properties` から返す（既定は日本語 `messages.properties`）。
+
+## 実験用ブランチ（`main` にマージしないもの）
+
+比較実験のために残しているブランチです。どれも `main` にはマージせず、参照用に置いています。
+
+| ブランチ | 分岐元 | 中身 | 結果の記録 |
+|---|---|---|---|
+| `exp/sdd-only` | なし（orphan） | `main` のコードを一切参照せず、SDD（要件・設計ドキュメントとテスト）だけで予約キャンセル機能を作った対照群 | [docs/blog-draft.md](docs/blog-draft.md) の予約キャンセル対照実験 |
+| `exp/formal-cancel` | PR #18 マージ前の `main` | 同じキャンセル機能を、TLA+ モデルと決定的ゲート（jqwik、PITest、ArchUnit、`spec:check` など）を通して作った実験群 | 同上 |
+| `exp/no-tla-interleaving` | PR #19 マージ後の `main` | TLA+ を使わず、Java のアサートと [Fray](https://github.com/cmu-pasta/fray) でスレッドの実行順を探索して、CAS 再試行時の追い越し上限バグを見つけられるか試したもの | ブランチ内の README「実験 6」 |
+
+`exp/no-tla-interleaving` の要点です。
+
+- 修正前の挙動に一時的に戻すと、Fray は 4 回とも 1〜5 回目で反例を出しました。普通のスレッドで同じテストを 2,000 回繰り返した場合は、6 回中 2 回見逃しました。
+- テストはバグを知ったあとに書いたので、比較は公平ではありません。
+- Fray はまだ 0.x の研究ツールで、ビルド時に JDK をダウンロードします。そのため `main` には入れていません。
