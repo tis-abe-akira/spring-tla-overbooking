@@ -4,6 +4,8 @@
 
 ガードなしの `backend-naive`（ポート 8081）とガードありの `backend-guarded`（ポート 8082）の 2 つのバックエンドを 1 リポジトリに同居させ、TLA+ モデル検査、自動テストとミューテーションテスト、共通ブラウザ UI の 3 層で挙動の差を確認できます。DB には各バックエンド独立の H2 インメモリ DB を使うため、Docker や外部 PostgreSQL なしで動作します。
 
+仕様メモから TLA+、実装、答え合わせ、業務仕様書までの全体の流れは [docs/flow.md](docs/flow.md) にまとめています。
+
 ## ドメイン仕様と不変条件（v2）
 
 詳細なポリシー仕様、エラーカタログ、構造化ログ仕様は [spec/README.md](spec/README.md) にまとめています。
@@ -57,6 +59,7 @@ spring-overbooking-lab/
     ├── spec/                 # 合意用の読み物仕様書・用語集・スクショ付き操作マニュアル (`write-business-spec`)
     ├── images/               # 記事アイキャッチと操作デモ GIF (demo-v2.gif)
     ├── evidence/             # 実測 DEBUG 構造化ログ証跡 (debug-trace-burst-200.jsonl)
+    ├── flow.md               # 仕様メモから実装・答え合わせ・業務仕様書までの全体の流れ
     └── blog-draft.md         # 実験記録と技術解説の記事原稿
 ```
 
