@@ -189,7 +189,8 @@ mise run trace:validate
 確認するポイント:
 
 - `trace:validate` は、Java の `StepProbe` が記録した `lane.enqueue` / `lane.admit` / `tx.read` / `tx.decide` / `lane.release` を、`tools/tla2java/trace/trace-mapping.properties` の対応表で `Enqueue` / `Admit` / `Read` / `CasCommit` / `Release` へ写し、TLC に再生させます。30 回すべてが受理されます。
-- このゲートを作る過程で、仕様と実装の原子性のズレが 3 つ見つかり、仕様と実装を 1 対 1 に揃えました。うち 1 つは実害のあるバグでした。CAS 競合のあと、コミット枠の返却とキュー先頭への再投入が別々のステップだったため、その間に待機中の `PREMIUM` が追い越し回数に数えられずに出庫でき、追い越し上限 `K` が破れていました（TLC の反例と `PriorityAdmissionQueueUnitTest` で再現し、`releaseAndRequeue` で修正）。
+- このゲートを作る過程で、仕様と実装の原子性のズレが 4 つ見つかり、仕様と実装を 1 対 1 に揃えました。うち 1 つは実害のあるバグでした。CAS 競合のあと、コミット枠の返却とキュー先頭への再投入が別々のステップだったため、その間に待機中の `PREMIUM` が追い越し回数に数えられずに出庫でき、追い越し上限 `K` が破れていました（TLC の反例と `PriorityAdmissionQueueUnitTest` で再現し、`releaseAndRequeue` で修正）。
+- 4 つ目は、CI でまれに（記録の約 7%）並べ替えに失敗したことで見つかりました。仕様の `Read` はイベントの行と「その人が予約済みか」を一度に読みますが、Java は 2 回のクエリに分けていたため、その間に別の予約が確定すると、どの順番でも説明できない記録になりました。判定結果（`DUPLICATE`）は正しかったので実害はありませんでした。`EventRepository.findForCommit` で 1 回の SQL にまとめ、300 本の記録で失敗が 0 件になることを確かめています。
 
 ## CI（GitHub Actions）
 

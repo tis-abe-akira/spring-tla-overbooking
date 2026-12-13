@@ -37,6 +37,30 @@ public class EventRepository {
                 .optional();
     }
 
+    /** The event row and whether the guest already holds a reservation for it. */
+    public record CommitSnapshot(EventState event, boolean guestBooked) {}
+
+    /**
+     * Reads the event row and the guest's booking in one statement, so both come from the same committed state
+     * (OverbookingSafe's Read step). Two separate queries could see a commit land between them.
+     */
+    public Optional<CommitSnapshot> findForCommit(long eventId, String guestName) {
+        return jdbcClient
+                .sql("""
+                        SELECT e.id, e.name, e.capacity, e.overbooking_limit, e.reserved_count, e.version,
+                               EXISTS (
+                                   SELECT 1 FROM reservations r
+                                   WHERE r.event_id = e.id AND r.guest_name = :guestName
+                               ) AS guest_booked
+                        FROM events e
+                        WHERE e.id = :id
+                        """)
+                .param("id", eventId)
+                .param("guestName", guestName)
+                .query((rs, rowNum) -> new CommitSnapshot(mapRow(rs, rowNum), rs.getBoolean("guest_booked")))
+                .optional();
+    }
+
     public int incrementReservedCountIfVersionMatches(long eventId, long expectedVersion, int tierLimit) {
         return jdbcClient
                 .sql("""

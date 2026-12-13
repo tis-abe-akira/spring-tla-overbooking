@@ -36,21 +36,6 @@ public class ReservationRepository {
                 .list();
     }
 
-    public boolean existsByEventIdAndGuestName(long eventId, String guestName) {
-        Integer count = jdbcClient
-                .sql("""
-                        SELECT COUNT(*)
-                        FROM reservations
-                        WHERE event_id = :eventId
-                          AND guest_name = :guestName
-                        """)
-                .param("eventId", eventId)
-                .param("guestName", guestName)
-                .query(Integer.class)
-                .single();
-        return count != null && count > 0;
-    }
-
     public ReservationRecord insert(long eventId, String guestName, ApplicantTier tier, Instant createdAt) {
         KeyHolder keyHolder = new GeneratedKeyHolder();
         jdbcClient
