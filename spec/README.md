@@ -16,6 +16,14 @@
 - 予備枠（`capacity <= reservedCount < capacity + overbookingLimit`）は **`PREMIUM` のみ**に開放する。
 - `reservedCount >= capacity` の状態で届いた `STANDARD` 申込は満席（`409 EVENT_CAPACITY_EXCEEDED`）として拒否する。
 
+## 待機キューに入る前の早期満席判定
+
+- 予約リクエストは待機キューに入る前に、そのときの `reservedCount` を 1 回読み、自分のランクの上限（`STANDARD` は `capacity`、`PREMIUM` は `capacity + overbookingLimit`）にすでに達していれば、待たずに満席（`409 EVENT_CAPACITY_EXCEEDED`）として拒否する。拒否されたリクエストは待機キューに並ばず、同時コミット枠も使わない。
+- 上限に達していなければ、これまでどおり待機キューの末尾に並ぶ。
+- 早期判定は満席だけを見る。重複申込の判定はしないので、満席のイベントへの同名再申込は `409 DUPLICATE_RESERVATION` ではなく `409 EVENT_CAPACITY_EXCEEDED` になる。
+- 早期判定で読んだあと、キューに並んでいる間に他のリクエストの確定で上限に達することがある。そのため確定時（`ReservationCommitter`）の満席判定もそのまま残し、そこで上限に達していれば同じく `409 EVENT_CAPACITY_EXCEEDED` を返す。
+- 例（`capacity = 100`、`overbookingLimit = 10`）: `reservedCount = 100` のとき、`STANDARD` は待たずに拒否し、`PREMIUM` はキューに並ぶ。`reservedCount = 110` のときは両方を待たずに拒否する。`reservedCount = 99` のときは両方ともキューに並ぶ。
+
 ## ロック待ちと受付調停の優先制御（追い越し上限 `K = 3`）
 
 - 待機キューでは原則として `PREMIUM` を `STANDARD` より先に処理する。

@@ -5,6 +5,7 @@
 \*   1. 優先度付き待機キュー (追い越し上限 MaxOvertakes で STANDARD の飢餓を防ぐ)
 \*   2. version 楽観ロック (CAS) + 競合時の先頭再投入リトライ (空き枠があるのに 409 にしない)
 \*   3. DB の UNIQUE (event_id, guest_name) 制約に相当するコミット時の重複チェック
+\* また、待機キューに入る前に満席を判定し、ランク上限に達していれば並ばずに拒否する (PreCheck)。
 
 \* Naturals: 自然数演算、FiniteSets: 有限集合、Sequences: 待機キューと予約履歴の列操作
 EXTENDS Naturals, FiniteSets, Sequences
@@ -33,6 +34,11 @@ MaxAllowed == Capacity + OverbookingLimit
 \*   STANDARD -> 正式枠のみ (Capacity)
 TierLimit(w) ==
     IF WorkerTier[w] = "PREMIUM" THEN MaxAllowed ELSE Capacity
+
+\* 予約数 count のときに、ワーカー w のランクにまだ空きがあるか判定する純粋関数。
+\* 待機キュー前の早期満席判定 (PreCheck) と確定時の満席判定 (CasCommit) の両方が使う。
+HasRoom(count, w) ==
+    count < TierLimit(w)
 
 \* 予約履歴 rs の中に申込者 g の確定済み予約が含まれるか判定する純粋関数
 GuestBooked(rs, g) ==
@@ -142,7 +148,17 @@ variables
     \* このリクエストの最終処理結果 ("pending" の間は CAS 衝突時にリトライする)
     outcome = "pending";
 begin
-    \* ラベル 1 (Enqueue): まず受付調停キューの末尾に並ぶ。
+    \* ラベル 0 (PreCheck): 待機キューに入る前の早期満席判定。
+    \* EventReservationService がキューに並ぶ前に 1 回だけ発行する events 行の SELECT (findById) に対応。
+    \* 読んだ時点で自分のランク上限に達していれば、キューにも同時コミット枠にも触れずに "full" で終わる。
+    \* 読んでから Enqueue までの間に他のワーカーが確定できるので、CasCommit の満席判定は残す。
+    PreCheck:
+        if ~HasRoom(reservedCount, self) then
+            outcome := "full";
+            goto Done;
+        end if;
+
+    \* ラベル 1 (Enqueue): 空きがあれば受付調停キューの末尾に並ぶ。
     Enqueue:
         waitQueue := Append(waitQueue, self);
 
@@ -177,7 +193,7 @@ begin
     CasCommit:
         if alreadyBooked then
             outcome := "duplicate";
-        elsif observedCount >= TierLimit(self) then
+        elsif ~HasRoom(observedCount, self) then
             outcome := "full";
         elsif version = observedVersion then
             if GuestBooked(reservations, WorkerGuest[self]) then
@@ -234,7 +250,18 @@ Init == (* Global variables *)
         /\ observedVersion = [self \in Workers |-> 0]
         /\ alreadyBooked = [self \in Workers |-> FALSE]
         /\ outcome = [self \in Workers |-> "pending"]
-        /\ pc = [self \in ProcSet |-> "Enqueue"]
+        /\ pc = [self \in ProcSet |-> "PreCheck"]
+
+PreCheck(self) == /\ pc[self] = "PreCheck"
+                  /\ IF ~HasRoom(reservedCount, self)
+                        THEN /\ outcome' = [outcome EXCEPT ![self] = "full"]
+                             /\ pc' = [pc EXCEPT ![self] = "Done"]
+                        ELSE /\ pc' = [pc EXCEPT ![self] = "Enqueue"]
+                             /\ UNCHANGED outcome
+                  /\ UNCHANGED << reservedCount, version, reservations, 
+                                  waitQueue, overtaken, activeCommits, 
+                                  observedCount, observedVersion, 
+                                  alreadyBooked >>
 
 Enqueue(self) == /\ pc[self] = "Enqueue"
                  /\ waitQueue' = Append(waitQueue, self)
@@ -269,7 +296,7 @@ CasCommit(self) == /\ pc[self] = "CasCommit"
                          THEN /\ outcome' = [outcome EXCEPT ![self] = "duplicate"]
                               /\ UNCHANGED << reservedCount, version, 
                                               reservations >>
-                         ELSE /\ IF observedCount[self] >= TierLimit(self)
+                         ELSE /\ IF ~HasRoom(observedCount[self], self)
                                     THEN /\ outcome' = [outcome EXCEPT ![self] = "full"]
                                          /\ UNCHANGED << reservedCount, 
                                                          version, reservations >>
@@ -308,8 +335,8 @@ Release(self) == /\ pc[self] = "Release"
                                  overtaken, observedCount, observedVersion, 
                                  alreadyBooked, outcome >>
 
-worker(self) == Enqueue(self) \/ Admit(self) \/ Read(self)
-                   \/ CasCommit(self) \/ Release(self)
+worker(self) == PreCheck(self) \/ Enqueue(self) \/ Admit(self)
+                   \/ Read(self) \/ CasCommit(self) \/ Release(self)
 
 (* Allow infinite stuttering to prevent deadlock on termination. *)
 Terminating == /\ \A self \in ProcSet: pc[self] = "Done"
@@ -375,6 +402,16 @@ VersionMatchesReservedCount ==
 \* "full" で拒否されたなら、実際に予約数がそのワーカーのランク上限に達していること。
 FullImpliesTierLimitReached ==
     \A w \in Workers : outcome[w] = "full" => reservedCount >= TierLimit(w)
+
+\* 早期満席判定の規則 (行動性質):
+\* PreCheck を抜けるワーカーは、その時点の予約数で自分のランクに空きがあるときだけ Enqueue へ進み、
+\* 空きが無ければ待機キューに並ばずに "full" で終わる。
+PreCheckFollowsTierLimit ==
+    [][\A w \in Workers :
+        (pc[w] = "PreCheck" /\ pc'[w] # "PreCheck") =>
+            IF HasRoom(reservedCount, w)
+            THEN pc'[w] = "Enqueue" /\ outcome'[w] = "pending"
+            ELSE pc'[w] = "Done" /\ outcome'[w] = "full" /\ waitQueue' = waitQueue]_vars
 
 \* 重複判定の妥当性:
 \* "duplicate" で拒否されたなら、同一人物の予約が実際に 1 件確定していること。
