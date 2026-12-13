@@ -20,14 +20,14 @@ final class Harness implements AutoCloseable {
 
     Harness(BarberShop shop) {
         this.shop = shop;
-        this.barber = Thread.ofPlatform().name("barber").unstarted(new Barber(shop));
+        this.barber = Thread.ofPlatform().daemon().name("barber").unstarted(new Barber(shop));
         barber.setUncaughtExceptionHandler((t, e) -> failures.add(e));
         barber.start();
     }
 
     /** Starts a customer thread that makes one whole visit. */
     Thread visit(int customer) {
-        Thread t = Thread.ofPlatform().name("customer-" + customer).unstarted(() -> {
+        Thread t = Thread.ofPlatform().daemon().name("customer-" + customer).unstarted(() -> {
             try {
                 shop.visit(customer);
             } catch (InterruptedException e) {

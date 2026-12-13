@@ -33,7 +33,7 @@ class LostWakeupTest {
                 if (!fired.compareAndSet(false, true)) {
                     return;
                 }
-                Thread t = Thread.ofPlatform().name("customer-2").start(() -> {
+                Thread t = Thread.ofPlatform().daemon().name("customer-2").start(() -> {
                     try {
                         shop.visit(2);
                     } catch (InterruptedException e) {
