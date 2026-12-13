@@ -188,6 +188,27 @@ mise run trace:validate
 - `trace:validate` は、Java の `StepProbe` が記録した `lane.enqueue` / `lane.admit` / `tx.read` / `tx.decide` / `lane.release` を、`tools/tla2java/trace/trace-mapping.properties` の対応表で `Enqueue` / `Admit` / `Read` / `CasCommit` / `Release` へ写し、TLC に再生させます。30 回すべてが受理されます。
 - このゲートを作る過程で、仕様と実装の原子性のズレが 3 つ見つかり、仕様と実装を 1 対 1 に揃えました。うち 1 つは実害のあるバグでした。CAS 競合のあと、コミット枠の返却とキュー先頭への再投入が別々のステップだったため、その間に待機中の `PREMIUM` が追い越し回数に数えられずに出庫でき、追い越し上限 `K` が破れていました（TLC の反例と `PriorityAdmissionQueueUnitTest` で再現し、`releaseAndRequeue` で修正）。
 
+### 実験 6: TLA+ を使わずに並行バグを探す（Fray）
+
+[Fray](https://github.com/cmu-pasta/fray) は、JVM のスレッドの実行順を制御しながら、いろいろな割り込み方を順に試すテストツールです。`AdmissionInterleavingFrayTest` では、仕様を TLA+ で書く代わりに、守るべき性質を Java のアサートで書きます。性質は「`STANDARD` が待っている間に、後から来た `PREMIUM` が入れるのは `K` 件まで」です。
+
+```bash
+./gradlew :backend-guarded:frayTest
+```
+
+修正前の挙動（枠を返してから先頭に戻す 2 ステップ）に一時的に戻し、Fray なしの場合と比べました。
+
+| 方法 | 修正前のコード | 修正後のコード |
+|---|---|---|
+| Fray（POS スケジューラ） | 4 回とも 1〜5 回目で失敗、0.5 秒以内 | 2,000 回すべて成功（1,866 通りの実行順） |
+| 普通のスレッドで 2,000 回繰り返す | 6 回中 4 回だけ失敗（442〜1,498 回目） | 未計測 |
+
+分かったこと:
+
+- この規模のキューなら、TLA+ を書かずに Java のアサートと Fray だけでこのバグは見つかります。反例も TLC と同じ流れでした。
+- 公平な比較ではありません。テストを書いたのはバグを知ったあとです。オラクル（`PREMIUM` の到着順で数え直す）とワークロード（再試行する `STANDARD` を入れる）の選び方には、その知識が入っています。
+- Fray が調べるのは、テストに書いたワークロードとアサートの範囲だけです。TLC のように、小さなモデルの全状態を網羅するわけでも、`Termination` のような「いつか必ず起きる」性質を調べるわけでもありません。
+
 ## CI（GitHub Actions）
 
 `.github/workflows/ci.yml` が push と pull request ごとに次のゲートを強制します。
