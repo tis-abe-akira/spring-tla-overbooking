@@ -51,6 +51,11 @@ export const LOG_EVENTS = {
     levels: ['DEBUG'],
     required: ['event', 'eventId', 'guestName', 'tier', 'outcome', 'slotZone', 'capacity', 'overbookingLimit', 'tierLimit', 'reservedCountBefore', 'reservedCountAfter', 'versionBefore', 'versionAfter', 'errorCode'],
   },
+  precheck_decision_trace: {
+    scope: 'DIAGNOSTIC_DEBUG',
+    levels: ['DEBUG'],
+    required: ['event', 'eventId', 'guestName', 'tier', 'outcome', 'capacity', 'overbookingLimit', 'tierLimit', 'reservedCount', 'version', 'errorCode'],
+  },
 }
 
 const ADMISSION_REASONS = [
@@ -61,6 +66,7 @@ const ADMISSION_REASONS = [
   'STANDARD_AHEAD_OF_BLOCKING_STANDARD',
 ]
 const COMMIT_OUTCOMES = ['CONFIRMED', 'FULL', 'DUPLICATE', 'CAS_CONFLICT']
+const PRECHECK_OUTCOMES = ['PASS', 'FULL']
 
 function round2(value) {
   return Math.round(value * 100) / 100
@@ -128,6 +134,30 @@ function checkAdmission(rec, fail) {
       break
     default:
       break
+  }
+}
+
+/** OverbookingSafe's PreCheck step: FULL exactly when the tier limit is already reached before queueing. */
+function checkPrecheck(rec, fail) {
+  const { tier, outcome, capacity, overbookingLimit, tierLimit, reservedCount, errorCode } = rec
+  if (!PRECHECK_OUTCOMES.includes(outcome)) {
+    fail('UNKNOWN_PRECHECK_OUTCOME', `unknown outcome "${outcome}"`)
+    return
+  }
+  const expectedLimit = tier === 'PREMIUM' ? capacity + overbookingLimit : capacity
+  if (tierLimit !== expectedLimit) {
+    fail('TIER_LIMIT', `${tier} tierLimit(${tierLimit}) must be ${expectedLimit}`)
+  }
+  if (outcome === 'FULL') {
+    if (!(reservedCount >= tierLimit)) {
+      fail('TIER_LIMIT', `early FULL although reservedCount(${reservedCount}) < tierLimit(${tierLimit})`)
+    }
+    if (errorCode !== 'EVENT_CAPACITY_EXCEEDED') fail('ERROR_CODE_MISMATCH', `early FULL must carry EVENT_CAPACITY_EXCEEDED, got ${errorCode}`)
+  } else {
+    if (!(reservedCount < tierLimit)) {
+      fail('TIER_LIMIT', `PASS although reservedCount(${reservedCount}) >= tierLimit(${tierLimit}); the request should not have queued`)
+    }
+    if (errorCode !== 'NONE') fail('ERROR_CODE_MISMATCH', `PASS must carry errorCode NONE, got ${errorCode}`)
   }
 }
 
@@ -203,13 +233,14 @@ export function verifyLogLines(lines, options = {}) {
   const eventCounts = {}
   const admissionReasons = Object.fromEntries(ADMISSION_REASONS.map((r) => [r, 0]))
   const commitOutcomes = Object.fromEntries(COMMIT_OUTCOMES.map((o) => [o, 0]))
+  const precheckOutcomes = Object.fromEntries(PRECHECK_OUTCOMES.map((o) => [o, 0]))
   const slotZones = { BASE_CAPACITY: 0, PREMIUM_BUFFER: 0 }
   const waitByTier = { PREMIUM: [], STANDARD: [] }
   const errorCodes = {}
   const simulations = []
   const confirmedGuests = new Map() // key: eventId|requestId -> Set(guest)
   const confirmedCounts = new Map() // key: eventId|segment -> Set(reservedCountAfter)
-  const perRequest = new Map() // requestId -> {CONFIRMED, FULL, DUPLICATE, CAS_CONFLICT}
+  const perRequest = new Map() // requestId -> {CONFIRMED, FULL, DUPLICATE, CAS_CONFLICT} (FULL includes early FULL)
   const segment = new Map() // eventId -> reset segment number
   let totalLines = 0
   let jsonLines = 0
@@ -265,6 +296,16 @@ export function verifyLogLines(lines, options = {}) {
         if (waitByTier[rec.tier] !== undefined) waitByTier[rec.tier].push(Number(rec.queueWaitMs))
         maxOvertakenObserved = Math.max(maxOvertakenObserved, rec.overtakenCount)
         break
+      case 'precheck_decision_trace': {
+        checkPrecheck(rec, fail)
+        if (PRECHECK_OUTCOMES.includes(rec.outcome)) precheckOutcomes[rec.outcome] += 1
+        if (rec.outcome === 'FULL') {
+          const bucket = perRequest.get(rec.requestId ?? '') ?? Object.fromEntries(COMMIT_OUTCOMES.map((o) => [o, 0]))
+          bucket.FULL += 1
+          perRequest.set(rec.requestId ?? '', bucket)
+        }
+        break
+      }
       case 'commit_decision_trace': {
         checkCommit(rec, fail)
         if (COMMIT_OUTCOMES.includes(rec.outcome)) commitOutcomes[rec.outcome] += 1
@@ -295,7 +336,8 @@ export function verifyLogLines(lines, options = {}) {
     }
   })
 
-  const hasDebug = (eventCounts.admission_decision_trace ?? 0) + (eventCounts.commit_decision_trace ?? 0) > 0
+  const hasDebug =
+    (eventCounts.admission_decision_trace ?? 0) + (eventCounts.commit_decision_trace ?? 0) + (eventCounts.precheck_decision_trace ?? 0) > 0
 
   // Cross-check each simulation_completed against the DEBUG commit traces of the same request.
   const crossChecks = []
@@ -320,7 +362,7 @@ export function verifyLogLines(lines, options = {}) {
       for (const [name, traced, summarized] of pairs) {
         const ok = traced === summarized
         crossChecks.push({ requestId: rec.requestId ?? null, metric: name, traced, summarized, ok })
-        if (!ok) summaryFail('SUMMARY_TRACE_MISMATCH', `${name}: summary says ${summarized} but DEBUG commit traces show ${traced}`)
+        if (!ok) summaryFail('SUMMARY_TRACE_MISMATCH', `${name}: summary says ${summarized} but DEBUG precheck/commit traces show ${traced}`)
       }
     }
   }
@@ -338,6 +380,7 @@ export function verifyLogLines(lines, options = {}) {
   const insights = []
   if (hasDebug) {
     insights.push(`${admissionTotal} 件の入場判断のうち ${requeuedAdmissions} 件は CAS 競合後の再投入で、初回入場は ${admissionTotal - requeuedAdmissions} 件でした（再投入率 ${admissionTotal === 0 ? 0 : round2((requeuedAdmissions / admissionTotal) * 100)}%）。`)
+    insights.push(`待機キュー前の早期満席判定は ${precheckOutcomes.PASS + precheckOutcomes.FULL} 件で、そのうち ${precheckOutcomes.FULL} 件は並ばずに満席（409）として返しました。`)
     insights.push(`コミット判断の ${casConflictRatePercent}% が CAS 競合（${commitOutcomes.CAS_CONFLICT} 件）で、確定は ${commitOutcomes.CONFIRMED} 件でした。競合は 409 にせず内部で再試行されています。`)
     insights.push(`追い越し上限 K に達した STANDARD を守った入場が ${protectedStandards} 件ありました（STANDARD_OVERTAKE_LIMIT_REACHED ${admissionReasons.STANDARD_OVERTAKE_LIMIT_REACHED} 件、STANDARD_AHEAD_OF_BLOCKING_STANDARD ${admissionReasons.STANDARD_AHEAD_OF_BLOCKING_STANDARD} 件）。最大追い越し観測値は ${maxOvertakenObserved} でした。`)
     insights.push(`PREMIUM が STANDARD を追い越して先に入った入場は ${admissionReasons.PREMIUM_OVERTAKE} 件、先頭取得は ${admissionReasons.PREMIUM_AT_HEAD} 件でした。`)
@@ -370,6 +413,7 @@ export function verifyLogLines(lines, options = {}) {
       maxOvertakenObserved,
       avgQueueWaitMsByTier: avgWait,
       protectedStandards,
+      precheckOutcomes,
       commitTotal,
       commitOutcomes,
       slotZones,
@@ -388,6 +432,7 @@ export function formatReport(result, asJson = false) {
   lines.push(`events: ${Object.entries(stats.eventCounts).map(([k, v]) => `${k}=${v}`).join(', ') || '(none)'}`)
   if (stats.hasDebug) {
     lines.push(`admission reasons: ${Object.entries(metrics.admissionReasons).map(([k, v]) => `${k}=${v}`).join(', ')}`)
+    lines.push(`precheck outcomes: ${Object.entries(metrics.precheckOutcomes).map(([k, v]) => `${k}=${v}`).join(', ')}`)
     lines.push(`commit outcomes: ${Object.entries(metrics.commitOutcomes).map(([k, v]) => `${k}=${v}`).join(', ')}`)
     lines.push(`slot zones: ${Object.entries(metrics.slotZones).map(([k, v]) => `${k}=${v}`).join(', ')}`)
     const passed = metrics.crossChecks.filter((c) => c.ok).length

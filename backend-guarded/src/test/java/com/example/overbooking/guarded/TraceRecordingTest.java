@@ -104,6 +104,7 @@ class TraceRecordingTest {
             recorder.drain();
 
             runBurst();
+            runLateRequests();
 
             List<String> lines = recorder.drain();
             assertThat(lines).isNotEmpty();
@@ -129,6 +130,24 @@ class TraceRecordingTest {
         start.countDown();
         for (Thread t : threads) {
             t.join();
+        }
+    }
+
+    /**
+     * After the burst the event is at its overall limit, so both tiers take the early rejection path (PreCheck) and
+     * never join the queue. Each request runs on its own thread so the trace sees it as a separate worker.
+     */
+    private void runLateRequests() throws InterruptedException {
+        for (Map.Entry<String, ApplicantTier> request :
+                List.of(Map.entry("late-std", ApplicantTier.STANDARD), Map.entry("late-vip", ApplicantTier.PREMIUM))) {
+            Thread late = Thread.ofVirtual().start(() -> {
+                try {
+                    service.reserve(EVENT_ID, request.getKey(), request.getValue());
+                } catch (RuntimeException ignored) {
+                    // FULL is the expected outcome
+                }
+            });
+            late.join();
         }
     }
 

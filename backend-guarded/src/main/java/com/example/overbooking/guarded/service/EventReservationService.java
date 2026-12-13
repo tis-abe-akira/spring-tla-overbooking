@@ -6,8 +6,10 @@ import com.example.overbooking.guarded.domain.EventState;
 import com.example.overbooking.guarded.domain.OverbookingPolicy;
 import com.example.overbooking.guarded.domain.ReservationRecord;
 import com.example.overbooking.guarded.exception.DomainException;
+import com.example.overbooking.guarded.exception.EventCapacityExceededException;
 import com.example.overbooking.guarded.exception.EventNotFoundException;
 import com.example.overbooking.guarded.exception.OptimisticLockConflictException;
+import com.example.overbooking.guarded.exception.OverbookingErrorCode;
 import com.example.overbooking.guarded.logging.OverbookingLogEvent;
 import com.example.overbooking.guarded.repository.EventRepository;
 import com.example.overbooking.guarded.repository.ReservationRepository;
@@ -26,6 +28,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
 import org.slf4j.event.Level;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
@@ -51,17 +54,20 @@ public class EventReservationService {
     private final PriorityAdmissionQueue admissionQueue;
     private final TransactionTemplate writeTransaction;
     private final TransactionTemplate readOnlyTransaction;
+    private final StepProbe probe;
 
     public EventReservationService(
             EventRepository eventRepository,
             ReservationRepository reservationRepository,
             ReservationCommitter reservationCommitter,
             PriorityAdmissionQueue admissionQueue,
-            PlatformTransactionManager transactionManager) {
+            PlatformTransactionManager transactionManager,
+            ObjectProvider<StepProbe> probe) {
         this.eventRepository = eventRepository;
         this.reservationRepository = reservationRepository;
         this.reservationCommitter = reservationCommitter;
         this.admissionQueue = admissionQueue;
+        this.probe = probe.getIfAvailable(() -> StepProbe.NONE);
         this.writeTransaction = new TransactionTemplate(transactionManager);
         this.readOnlyTransaction = new TransactionTemplate(transactionManager);
         this.readOnlyTransaction.setReadOnly(true);
@@ -204,7 +210,7 @@ public class EventReservationService {
 
         PriorityAdmissionQueue.AdmissionPermit permit;
         try {
-            eventRepository.findById(eventId).orElseThrow(() -> new EventNotFoundException(eventId));
+            rejectEarlyIfTierLimitReached(eventId, normalizedGuestName, tier);
             permit = acquirePermit(eventId, normalizedGuestName, tier, 0, false);
         } catch (DomainException ex) {
             logReservationRejected(
@@ -281,6 +287,48 @@ public class EventReservationService {
                 }
             }
         }
+    }
+
+    /**
+     * Early capacity check before joining the admission queue (OverbookingSafe's PreCheck step). A request whose tier
+     * limit is already reached is rejected without waiting. Passing this check does not reserve anything: other
+     * requests can fill the event while this one waits, so ReservationCommitter still checks the limit at commit.
+     */
+    private void rejectEarlyIfTierLimitReached(long eventId, String normalizedGuestName, ApplicantTier tier) {
+        EventState event = eventRepository.findById(eventId).orElseThrow(() -> new EventNotFoundException(eventId));
+        boolean hasCapacity = OverbookingPolicy.hasCapacity(event, tier);
+        probe.record(
+                "pre.check",
+                Map.of(
+                        "guest", normalizedGuestName,
+                        "tier", tier.name(),
+                        "reservedCount", event.reservedCount(),
+                        "version", event.version(),
+                        "result", hasCapacity ? "PASS" : "FULL"));
+        logPrecheckDecision(event, normalizedGuestName, tier, hasCapacity);
+        if (!hasCapacity) {
+            throw new EventCapacityExceededException(eventId, tier, event.tierLimit(tier));
+        }
+    }
+
+    private void logPrecheckDecision(
+            EventState event, String normalizedGuestName, ApplicantTier tier, boolean hasCapacity) {
+        if (!log.isDebugEnabled()) {
+            return;
+        }
+        log.atDebug()
+                .addKeyValue("event", OverbookingLogEvent.PRECHECK_DECISION_TRACE.eventName())
+                .addKeyValue("eventId", event.id())
+                .addKeyValue("guestName", normalizedGuestName)
+                .addKeyValue("tier", tier.name())
+                .addKeyValue("outcome", hasCapacity ? "PASS" : "FULL")
+                .addKeyValue("capacity", event.capacity())
+                .addKeyValue("overbookingLimit", event.overbookingLimit())
+                .addKeyValue("tierLimit", event.tierLimit(tier))
+                .addKeyValue("reservedCount", event.reservedCount())
+                .addKeyValue("version", event.version())
+                .addKeyValue("errorCode", hasCapacity ? "NONE" : OverbookingErrorCode.EVENT_CAPACITY_EXCEEDED.code())
+                .log("Pre-queue capacity check snapshot");
     }
 
     private void logReservationConfirmed(

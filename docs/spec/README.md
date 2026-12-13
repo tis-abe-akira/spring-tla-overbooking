@@ -1,4 +1,4 @@
-<!-- spec-meta: watches="spec/README.md,mise.toml,scripts/spec-tool.mjs,scripts/verify-log-trace.mjs" snapshot-hash="0905e802c6c1" -->
+<!-- spec-meta: watches="spec/README.md,mise.toml,scripts/spec-tool.mjs,scripts/verify-log-trace.mjs" snapshot-hash="60150cd234c9" -->
 # オーバーブッキングポリシー業務仕様書（合意用の読み物版）
 
 このディレクトリは、TLA+ のモデルや Java / TypeScript のコードを読まなくても、業務ルールと画面の挙動を確認して合意できるようにまとめた仕様書です。内容はリポジトリの TLA+ 仕様、バックエンドの実装、フロントエンドの画面から機械的に抽出した事実に基づいています。

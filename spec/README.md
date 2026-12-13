@@ -16,6 +16,13 @@
 - 予備枠（`capacity <= reservedCount < capacity + overbookingLimit`）は **`PREMIUM` のみ**に開放する。
 - `reservedCount >= capacity` の状態で届いた `STANDARD` 申込は満席（`409 EVENT_CAPACITY_EXCEEDED`）として拒否する。
 
+## 待機キューに入る前の早期満席判定
+
+- 予約リクエストは待機キューに入る前に、そのランクの上限にすでに達していないかを確認する。上限は `STANDARD` が正式枠 `capacity`、`PREMIUM` が `capacity + overbookingLimit` である。
+- すでに達していれば、待機キューに並ばずにその場で `409 EVENT_CAPACITY_EXCEEDED` を返す（`OverbookingSafe.tla` の `PreCheck`）。
+- 達していなければ、これまでどおり待機キューに並ぶ。並んでいる間に他のリクエストが確定して上限に達することがあるため、確定時（`CasCommit`）の満席判定もそのまま残す。早期判定は待ち時間を省くためのもので、上限を守るのは確定時の判定である。
+- 早期判定の読み取りはロックを取らない 1 回の読み取りで、予約数を増やさない。読み取ってから並ぶまでの間に他のリクエストが確定してもよい。
+
 ## ロック待ちと受付調停の優先制御（追い越し上限 `K = 3`）
 
 - 待機キューでは原則として `PREMIUM` を `STANDARD` より先に処理する。
@@ -52,7 +59,7 @@
 | --- | --- | --- | --- | --- | --- |
 | `EVENT_NOT_FOUND` | `404` | `urn:overbooking:event-not-found` | `error.overbooking.event_not_found` | `WARN` | 指定した `eventId` が存在しない（モデル外の入力境界） |
 | `VALIDATION_ERROR` | `400` | `urn:overbooking:validation-error` | `error.overbooking.validation_error` | `WARN` | リクエストの Bean Validation 違反（モデル外の入力境界） |
-| `EVENT_CAPACITY_EXCEEDED` | `409` | `urn:overbooking:capacity-exceeded` | `error.overbooking.capacity_exceeded` | `INFO` | 対象ランクの上限超過（`WithinAllowedLimit` / `StandardWithinBaseCapacity` の拒否遷移 `Full`） |
+| `EVENT_CAPACITY_EXCEEDED` | `409` | `urn:overbooking:capacity-exceeded` | `error.overbooking.capacity_exceeded` | `INFO` | 対象ランクの上限超過。待機キューに入る前の早期判定（`PreCheck`）と確定時の判定（`CasCommit`）のどちらでも返す（`WithinAllowedLimit` / `BufferReservedForPremium` を守る拒否遷移 `full`） |
 | `DUPLICATE_RESERVATION` | `409` | `urn:overbooking:duplicate-reservation` | `error.overbooking.duplicate_reservation` | `WARN` | 正規化済み `guestName` の重複申込（`NoDuplicateGuest` の拒否遷移 `Duplicate`） |
 | `OPTIMISTIC_LOCK_CONFLICT` | `409` | `urn:overbooking:optimistic-lock-conflict` | `error.overbooking.optimistic_lock_conflict` | `WARN` | 受付待機中のスレッド割り込み（シャットダウン時など）。CAS 競合そのものは内部リトライで解消するため、この応答にはならない |
 
@@ -71,7 +78,8 @@
 | `simulation_completed` | `PRODUCTION` | `INFO` | `event`, `eventId`, `totalRequests`, `premiumRequests`, `standardRequests`, `confirmed`, `full`, `duplicate`, `conflict`, `maxOvertakes`, `totalCasRetries`, `totalDurationMs`, `overbooked`, `duplicateGuests`, `bufferViolations` | 並列バースト完了サマリと安全不変条件の集計結果 |
 | `event_reset` | `PRODUCTION` | `INFO` | `event`, `eventId` | イベント状態および予約データの初期化記録 |
 | `admission_decision_trace` | `DIAGNOSTIC_DEBUG` | `DEBUG` | `event`, `eventId`, `guestName`, `tier`, `admissionReason`, `requeued`, `selectedIndex`, `queueDepthBefore`, `waitingPremiumBefore`, `waitingStandardBefore`, `blockingStandardWaiting`, `overtakenCount`, `overtakenByThisAdmission`, `maxOvertakes`, `activeCommitsAfter`, `maxConcurrentCommits`, `queueWaitMs` | 待機キュー選出時の判断スナップショット（追い越し上限 `K` と同時コミット上限のオフライン検証用） |
+| `precheck_decision_trace` | `DIAGNOSTIC_DEBUG` | `DEBUG` | `event`, `eventId`, `guestName`, `tier`, `outcome`, `capacity`, `overbookingLimit`, `tierLimit`, `reservedCount`, `version`, `errorCode` | 待機キューに入る前の早期満席判定のスナップショット（`outcome` は `PASS` / `FULL`。`FULL` はランク上限到達時だけで、並ばずに `409` を返す） |
 | `commit_decision_trace` | `DIAGNOSTIC_DEBUG` | `DEBUG` | `event`, `eventId`, `guestName`, `tier`, `outcome`, `slotZone`, `capacity`, `overbookingLimit`, `tierLimit`, `reservedCountBefore`, `reservedCountAfter`, `versionBefore`, `versionAfter`, `errorCode` | DB コミット判定の遷移スナップショット（正式枠 / 予備枠分離と上限・重複・CAS 遷移のオフライン検証用） |
 
-- **本番安全ルール（`PRODUCTION` と `DIAGNOSTIC_DEBUG` の分離）。** `OverbookingLogEvent` コンストラクタは `DIAGNOSTIC_DEBUG` に `Level.DEBUG` 以外、`PRODUCTION` に `Level.DEBUG` を設定する不正構成を拒否する。さらに `EventReservationService` と `ReservationCommitter` は `log.isDebugEnabled()` ガード付きでスナップショットを出力し、`StructuredLoggingTest` が既定 `INFO` 実行時に `admission_decision_trace` および `commit_decision_trace` が 0 件であることを検証する。
-- **オフライン不変条件検証。** `LogCatalogUnitTest` が全 7 イベントのスキーマ整合性を検証する。`StructuredLoggingTest` は `DEBUG` 有効時の並列バーストおよび予備枠・満席リクエストから出力された全スナップショット JSON を解析し、`AdmissionReason` ごとの追い越し条件、同時コミット数、枠ゾーン（`BASE_CAPACITY` / `PREMIUM_BUFFER`）、および状態遷移（`reservedCountBefore` から `reservedCountAfter`、`versionBefore` から `versionAfter`）がドメイン不変条件に矛盾しないことを事後検証する。
+- **本番安全ルール（`PRODUCTION` と `DIAGNOSTIC_DEBUG` の分離）。** `OverbookingLogEvent` コンストラクタは `DIAGNOSTIC_DEBUG` に `Level.DEBUG` 以外、`PRODUCTION` に `Level.DEBUG` を設定する不正構成を拒否する。さらに `EventReservationService` と `ReservationCommitter` は `log.isDebugEnabled()` ガード付きでスナップショットを出力し、`StructuredLoggingTest` が既定 `INFO` 実行時に `precheck_decision_trace`、`admission_decision_trace`、`commit_decision_trace` が 0 件であることを検証する。
+- **オフライン不変条件検証。** `LogCatalogUnitTest` が全 8 イベントのスキーマ整合性を検証する。`StructuredLoggingTest` は `DEBUG` 有効時の並列バーストおよび予備枠・満席リクエストから出力された全スナップショット JSON を解析し、`AdmissionReason` ごとの追い越し条件、同時コミット数、枠ゾーン（`BASE_CAPACITY` / `PREMIUM_BUFFER`）、および状態遷移（`reservedCountBefore` から `reservedCountAfter`、`versionBefore` から `versionAfter`）がドメイン不変条件に矛盾しないことを事後検証する。

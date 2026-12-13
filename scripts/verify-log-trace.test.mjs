@@ -51,6 +51,24 @@ const commit = (overrides = {}) =>
     ...overrides,
   })
 
+const precheck = (overrides = {}) =>
+  j({
+    ...base,
+    level: 'DEBUG',
+    event: 'precheck_decision_trace',
+    eventId: 1,
+    guestName: 'g1',
+    tier: 'STANDARD',
+    outcome: 'PASS',
+    capacity: 100,
+    overbookingLimit: 10,
+    tierLimit: 100,
+    reservedCount: 0,
+    version: 0,
+    errorCode: 'NONE',
+    ...overrides,
+  })
+
 const rules = (result) => result.violations.map((v) => v.rule)
 
 test('valid INFO and DEBUG traces pass and produce insights', () => {
@@ -166,6 +184,55 @@ test('simulation summary must agree with the DEBUG commit traces', () => {
   const result = verifyLogLines([commit(), summary])
   assert.ok(rules(result).includes('SUMMARY_ARITHMETIC'))
   assert.ok(rules(result).includes('SUMMARY_TRACE_MISMATCH'))
+})
+
+test('early capacity check: FULL only at the tier limit, PASS only below it', () => {
+  const ok = verifyLogLines([
+    precheck(),
+    precheck({ guestName: 'std-late', outcome: 'FULL', reservedCount: 100, version: 100, errorCode: 'EVENT_CAPACITY_EXCEEDED' }),
+    precheck({ guestName: 'vip', tier: 'PREMIUM', tierLimit: 110, reservedCount: 100, version: 100 }),
+  ])
+  assert.equal(ok.ok, true, JSON.stringify(ok.violations))
+  assert.deepEqual(ok.metrics.precheckOutcomes, { PASS: 2, FULL: 1 })
+
+  assert.deepEqual(rules(verifyLogLines([precheck({ outcome: 'FULL', reservedCount: 99, errorCode: 'EVENT_CAPACITY_EXCEEDED' })])), ['TIER_LIMIT'])
+  assert.deepEqual(rules(verifyLogLines([precheck({ reservedCount: 100 })])), ['TIER_LIMIT'])
+  assert.deepEqual(rules(verifyLogLines([precheck({ tier: 'PREMIUM', tierLimit: 100 })])), ['TIER_LIMIT'])
+  assert.deepEqual(rules(verifyLogLines([precheck({ outcome: 'FULL', reservedCount: 100, errorCode: 'NONE' })])), ['ERROR_CODE_MISMATCH'])
+  assert.deepEqual(rules(verifyLogLines([precheck({ outcome: 'MAYBE' })])), ['UNKNOWN_PRECHECK_OUTCOME'])
+})
+
+test('simulation summary counts early FULL rejections from the precheck traces', () => {
+  const summary = (full) =>
+    j({
+      ...base,
+      level: 'INFO',
+      event: 'simulation_completed',
+      eventId: 1,
+      totalRequests: 3,
+      premiumRequests: 0,
+      standardRequests: 3,
+      confirmed: 1,
+      full,
+      duplicate: 0,
+      conflict: 0,
+      maxOvertakes: 0,
+      totalCasRetries: 0,
+      totalDurationMs: 1,
+      overbooked: false,
+      duplicateGuests: 0,
+      bufferViolations: 0,
+    })
+  const lines = [
+    precheck(),
+    commit(),
+    precheck({ guestName: 'g2', reservedCount: 99, version: 99 }),
+    commit({ guestName: 'g2', outcome: 'FULL', slotZone: 'NONE', reservedCountBefore: 100, reservedCountAfter: 100, versionBefore: 100, versionAfter: 100, errorCode: 'EVENT_CAPACITY_EXCEEDED' }),
+    precheck({ guestName: 'g3', outcome: 'FULL', reservedCount: 100, version: 100, errorCode: 'EVENT_CAPACITY_EXCEEDED' }),
+  ]
+  const matched = verifyLogLines([...lines, summary(2)])
+  assert.equal(matched.ok, true, JSON.stringify(matched.violations))
+  assert.ok(verifyLogLines([...lines, summary(1).replace('"confirmed":1', '"confirmed":2')]).violations.some((v) => v.rule === 'SUMMARY_TRACE_MISMATCH'))
 })
 
 test('requireDebug fails when only production events exist', () => {

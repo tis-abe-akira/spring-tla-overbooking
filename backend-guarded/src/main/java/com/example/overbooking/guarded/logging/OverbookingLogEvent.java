@@ -103,6 +103,22 @@ public enum OverbookingLogEvent {
                     "reservedCountAfter",
                     "versionBefore",
                     "versionAfter",
+                    "errorCode")),
+    PRECHECK_DECISION_TRACE(
+            "precheck_decision_trace",
+            LogScope.DIAGNOSTIC_DEBUG,
+            Level.DEBUG,
+            Set.of(
+                    "event",
+                    "eventId",
+                    "guestName",
+                    "tier",
+                    "outcome",
+                    "capacity",
+                    "overbookingLimit",
+                    "tierLimit",
+                    "reservedCount",
+                    "version",
                     "errorCode"));
 
     private final String eventName;

@@ -38,7 +38,7 @@ class LogCatalogUnitTest {
                     .isInstanceOf(UnsupportedOperationException.class);
         }
 
-        assertThat(OverbookingLogEvent.values()).hasSize(7);
+        assertThat(OverbookingLogEvent.values()).hasSize(8);
         assertThat(observedScopes).containsExactlyInAnyOrder(LogScope.values());
     }
 
@@ -52,6 +52,22 @@ class LogCatalogUnitTest {
         assertThat(OverbookingLogEvent.COMMIT_DECISION_TRACE.scope()).isEqualTo(LogScope.DIAGNOSTIC_DEBUG);
         assertThat(OverbookingLogEvent.COMMIT_DECISION_TRACE.defaultLevel()).isEqualTo(Level.DEBUG);
         assertThat(OverbookingLogEvent.COMMIT_DECISION_TRACE.requiredFields()).hasSize(14);
+
+        assertThat(OverbookingLogEvent.PRECHECK_DECISION_TRACE.scope()).isEqualTo(LogScope.DIAGNOSTIC_DEBUG);
+        assertThat(OverbookingLogEvent.PRECHECK_DECISION_TRACE.defaultLevel()).isEqualTo(Level.DEBUG);
+        assertThat(OverbookingLogEvent.PRECHECK_DECISION_TRACE.requiredFields())
+                .containsExactlyInAnyOrder(
+                        "event",
+                        "eventId",
+                        "guestName",
+                        "tier",
+                        "outcome",
+                        "capacity",
+                        "overbookingLimit",
+                        "tierLimit",
+                        "reservedCount",
+                        "version",
+                        "errorCode");
 
         assertThat(OverbookingLogEvent.RESERVATION_CONFIRMED.scope()).isEqualTo(LogScope.PRODUCTION);
         assertThat(OverbookingLogEvent.RESERVATION_CONFIRMED.defaultLevel()).isEqualTo(Level.INFO);

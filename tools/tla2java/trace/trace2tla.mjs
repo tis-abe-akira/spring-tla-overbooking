@@ -4,7 +4,8 @@
  *
  * 1. Linearize: probe steps are put in an order the spec can replay, using only rules about the probe itself:
  *    lane steps happen under the lane lock (their seq is the real order), each worker's steps keep program order,
- *    and DB steps are ordered by the event version they read or wrote.
+ *    and DB steps are ordered by the event version they read or wrote (the pre-queue capacity check, pre.check, is
+ *    a DB read too).
  * 2. Translate: each step becomes a TLA+ action plus constraints on the next state, using only the mapping file.
  *
  * Usage: node trace2tla.mjs <trace.jsonl> <mapping.properties> <outDir>
@@ -51,7 +52,10 @@ export function linearize(events) {
   }
   const lastRead = new Map()
   for (const e of events) {
-    if (e.step === 'tx.read') {
+    if (e.step === 'pre.check') {
+      edge(writerOfVersion.get(e.version), e)
+      edge(e, writerOfVersion.get(e.version + 1))
+    } else if (e.step === 'tx.read') {
       lastRead.set(e.worker, e)
       edge(writerOfVersion.get(e.version), e)
       edge(e, writerOfVersion.get(e.version + 1))

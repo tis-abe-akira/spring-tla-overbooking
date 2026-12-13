@@ -152,7 +152,7 @@ mise run dev:frontend
 
 - **ArchUnit のフィードバック確認**: `backend-guarded` の `EventController.java` に `@Autowired` フィールドや `URI.create("urn:test")`、`throw new RuntimeException("test")` を一時的に追加して `mise run test:guarded` を実行します。違反理由と修正先のクラス・パッケージ名が失敗メッセージに出力されます。
 - **TLA+ のミューテーション確認**: `spec/OverbookingSafe.tla` の `elsif version = observedVersion then` を `elsif TRUE then` に変えて `mise run tlc:safe` を実行します。`TypeOK` に隠されることなく `WithinAllowedLimit` などの安全性不変条件が直接失敗します。
-- **DEBUG 判断スナップショットの観察**: `backend-guarded` は既定ログレベル `INFO` では `admission_decision_trace` と `commit_decision_trace` を 0 件に抑えます。次のように `DEBUG` を有効にして起動し、`X-Request-Id` や `Accept-Language: en` を付けてリクエストを送ると、Logstash JSON 形式で判断スナップショットと英語 `ProblemDetail` を確認できます。
+- **DEBUG 判断スナップショットの観察**: `backend-guarded` は既定ログレベル `INFO` では `precheck_decision_trace`、`admission_decision_trace`、`commit_decision_trace` を 0 件に抑えます。次のように `DEBUG` を有効にして起動し、`X-Request-Id` や `Accept-Language: en` を付けてリクエストを送ると、Logstash JSON 形式で判断スナップショットと英語 `ProblemDetail` を確認できます。
 
 ```bash
 LOGGING_LEVEL_COM_EXAMPLE_OVERBOOKING_GUARDED=DEBUG mise run dev:guarded
@@ -188,7 +188,7 @@ mise run trace:validate
 
 確認するポイント:
 
-- `trace:validate` は、Java の `StepProbe` が記録した `lane.enqueue` / `lane.admit` / `tx.read` / `tx.decide` / `lane.release` を、`tools/tla2java/trace/trace-mapping.properties` の対応表で `Enqueue` / `Admit` / `Read` / `CasCommit` / `Release` へ写し、TLC に再生させます。30 回すべてが受理されます。
+- `trace:validate` は、Java の `StepProbe` が記録した `pre.check` / `lane.enqueue` / `lane.admit` / `tx.read` / `tx.decide` / `lane.release` を、`tools/tla2java/trace/trace-mapping.properties` の対応表で `PreCheck` / `Enqueue` / `Admit` / `Read` / `CasCommit` / `Release` へ写し、TLC に再生させます。各回はバーストのあとに満席のイベントへ遅れて届く 2 件（`STANDARD` と `PREMIUM`）を含み、待機キューに入る前の早期満席判定も再生されます。30 回すべてが受理されます。
 - このゲートを作る過程で、仕様と実装の原子性のズレが 4 つ見つかり、仕様と実装を 1 対 1 に揃えました。うち 1 つは実害のあるバグでした。CAS 競合のあと、コミット枠の返却とキュー先頭への再投入が別々のステップだったため、その間に待機中の `PREMIUM` が追い越し回数に数えられずに出庫でき、追い越し上限 `K` が破れていました（TLC の反例と `PriorityAdmissionQueueUnitTest` で再現し、`releaseAndRequeue` で修正）。
 - 4 つ目は、CI でまれに（記録の約 7%）並べ替えに失敗したことで見つかりました。仕様の `Read` はイベントの行と「その人が予約済みか」を一度に読みますが、Java は 2 回のクエリに分けていたため、その間に別の予約が確定すると、どの順番でも説明できない記録になりました。判定結果（`DUPLICATE`）は正しかったので実害はありませんでした。`EventRepository.findForCommit` で 1 回の SQL にまとめ、300 本の記録で失敗が 0 件になることを確かめています。
 

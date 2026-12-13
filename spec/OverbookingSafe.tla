@@ -1,10 +1,11 @@
 -------------------------- MODULE OverbookingSafe --------------------------
 \* オーバーブッキング防止ポリシーの「ガードあり」v2 モデル。
-\* 次の 3 つの仕組みを組み合わせ、有限モデル内の全インターリーブで安全性 (Safety) と
+\* 次の 4 つの仕組みを組み合わせ、有限モデル内の全インターリーブで安全性 (Safety) と
 \* 無飢餓・終了性 (Termination / Liveness) の両方が成り立つことを TLC で検証する。
 \*   1. 優先度付き待機キュー (追い越し上限 MaxOvertakes で STANDARD の飢餓を防ぐ)
 \*   2. version 楽観ロック (CAS) + 競合時の先頭再投入リトライ (空き枠があるのに 409 にしない)
 \*   3. DB の UNIQUE (event_id, guest_name) 制約に相当するコミット時の重複チェック
+\*   4. 待機キューに入る前の早期満席判定 (ランク上限に達していれば並ばずに "full")
 
 \* Naturals: 自然数演算、FiniteSets: 有限集合、Sequences: 待機キューと予約履歴の列操作
 EXTENDS Naturals, FiniteSets, Sequences
@@ -142,7 +143,17 @@ variables
     \* このリクエストの最終処理結果 ("pending" の間は CAS 衝突時にリトライする)
     outcome = "pending";
 begin
-    \* ラベル 1 (Enqueue): まず受付調停キューの末尾に並ぶ。
+    \* ラベル 0 (PreCheck): 待機キューに入る前の早期満席判定 (EventReservationService の事前読み取り)。
+    \* 読み取った時点で自分のランク上限に達していれば、並ばずに "full" (409 EVENT_CAPACITY_EXCEEDED) で終わる。
+    \* 達していなければキューに並ぶ。並んでいる間に他のワーカーが確定しうるので、
+    \* CasCommit の満席判定はそのまま残す (この判定は待ち時間を省くためのもので、安全性は CasCommit が守る)。
+    PreCheck:
+        if reservedCount >= TierLimit(self) then
+            outcome := "full";
+            goto Done;
+        end if;
+
+    \* ラベル 1 (Enqueue): 受付調停キューの末尾に並ぶ。
     Enqueue:
         waitQueue := Append(waitQueue, self);
 
@@ -234,7 +245,18 @@ Init == (* Global variables *)
         /\ observedVersion = [self \in Workers |-> 0]
         /\ alreadyBooked = [self \in Workers |-> FALSE]
         /\ outcome = [self \in Workers |-> "pending"]
-        /\ pc = [self \in ProcSet |-> "Enqueue"]
+        /\ pc = [self \in ProcSet |-> "PreCheck"]
+
+PreCheck(self) == /\ pc[self] = "PreCheck"
+                  /\ IF reservedCount >= TierLimit(self)
+                        THEN /\ outcome' = [outcome EXCEPT ![self] = "full"]
+                             /\ pc' = [pc EXCEPT ![self] = "Done"]
+                        ELSE /\ pc' = [pc EXCEPT ![self] = "Enqueue"]
+                             /\ UNCHANGED outcome
+                  /\ UNCHANGED << reservedCount, version, reservations, 
+                                  waitQueue, overtaken, activeCommits, 
+                                  observedCount, observedVersion, 
+                                  alreadyBooked >>
 
 Enqueue(self) == /\ pc[self] = "Enqueue"
                  /\ waitQueue' = Append(waitQueue, self)
@@ -308,8 +330,8 @@ Release(self) == /\ pc[self] = "Release"
                                  overtaken, observedCount, observedVersion, 
                                  alreadyBooked, outcome >>
 
-worker(self) == Enqueue(self) \/ Admit(self) \/ Read(self)
-                   \/ CasCommit(self) \/ Release(self)
+worker(self) == PreCheck(self) \/ Enqueue(self) \/ Admit(self)
+                   \/ Read(self) \/ CasCommit(self) \/ Release(self)
 
 (* Allow infinite stuttering to prevent deadlock on termination. *)
 Terminating == /\ \A self \in ProcSet: pc[self] = "Done"
@@ -380,5 +402,10 @@ FullImpliesTierLimitReached ==
 \* "duplicate" で拒否されたなら、同一人物の予約が実際に 1 件確定していること。
 DuplicateImpliesGuestBooked ==
     \A w \in Workers : outcome[w] = "duplicate" => GuestBooked(reservations, WorkerGuest[w])
+
+\* 早期満席判定の妥当性:
+\* 結果が決まったワーカー (早期満席で並ばずに終わったワーカーを含む) は待機キューに残っていないこと。
+SettledNotQueued ==
+    \A w \in Workers : outcome[w] # "pending" => \A i \in 1..Len(waitQueue) : waitQueue[i] # w
 
 =============================================================================

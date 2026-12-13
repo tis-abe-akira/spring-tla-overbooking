@@ -46,7 +46,7 @@ flowchart TD
 モデルには 2 種類の部品があります。
 
 - **純粋な演算子**: `NextEligibleIndex`（次に誰を入れるか）のように、入力から答えを返すだけの計算です。状態を書き換えません。
-- **ステップ**: `Enqueue` / `Admit` / `Read` / `CasCommit` / `Release` のように、共有の状態を書き換え、複数のワーカーが入り乱れて実行する手順です。Java のロックやトランザクションの範囲と 1 対 1 に揃えています。
+- **ステップ**: `PreCheck` / `Enqueue` / `Admit` / `Read` / `CasCommit` / `Release` のように、共有の状態を書き換え、複数のワーカーが入り乱れて実行する手順です。Java のロックやトランザクションの範囲と 1 対 1 に揃えています。
 
 ### ③ 実装: `backend-guarded`
 

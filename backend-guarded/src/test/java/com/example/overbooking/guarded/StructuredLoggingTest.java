@@ -242,6 +242,9 @@ class StructuredLoggingTest {
                                     .equals(eventName)
                             || OverbookingLogEvent.COMMIT_DECISION_TRACE
                                     .eventName()
+                                    .equals(eventName)
+                            || OverbookingLogEvent.PRECHECK_DECISION_TRACE
+                                    .eventName()
                                     .equals(eventName);
                 })
                 .toList();
@@ -303,8 +306,60 @@ class StructuredLoggingTest {
                         .equals(node.path("event").asString("")))
                 .toList();
 
-        assertThat(admissionTraces.size()).isGreaterThanOrEqualTo(200);
-        assertThat(commitTraces.size()).isGreaterThanOrEqualTo(200);
+        List<JsonNode> precheckTraces = scopedLogs.stream()
+                .filter(node -> OverbookingLogEvent.PRECHECK_DECISION_TRACE
+                        .eventName()
+                        .equals(node.path("event").asString("")))
+                .toList();
+
+        // Every request is checked once before the queue; only those that pass it are admitted and committed.
+        assertThat(precheckTraces.size()).isGreaterThanOrEqualTo(201);
+        long precheckPassed = precheckTraces.stream()
+                .filter(node -> "PASS".equals(node.path("outcome").asString()))
+                .count();
+        assertThat((long) admissionTraces.size()).isGreaterThanOrEqualTo(precheckPassed);
+        assertThat((long) commitTraces.size()).isGreaterThanOrEqualTo(precheckPassed);
+
+        int earlyFullCount = 0;
+        for (JsonNode entry : precheckTraces) {
+            assertSchemaCompliance(entry, OverbookingLogEvent.PRECHECK_DECISION_TRACE);
+            assertThat(entry.path("level").asString()).isEqualTo("DEBUG");
+            int reservedCount = entry.path("reservedCount").asInt();
+            int tierLimit = entry.path("tierLimit").asInt();
+            switch (entry.path("outcome").asString()) {
+                case "PASS" -> {
+                    assertThat(reservedCount).isLessThan(tierLimit);
+                    assertThat(entry.path("errorCode").asString()).isEqualTo("NONE");
+                }
+                case "FULL" -> {
+                    assertThat(reservedCount).isGreaterThanOrEqualTo(tierLimit);
+                    assertThat(entry.path("errorCode").asString())
+                            .isEqualTo(OverbookingErrorCode.EVENT_CAPACITY_EXCEEDED.code());
+                    earlyFullCount++;
+                }
+                default ->
+                    fail("Unexpected precheck outcome: " + entry.path("outcome").asString());
+            }
+        }
+
+        // The STANDARD request sent after the burst finds the base capacity used up and is rejected before the queue.
+        List<JsonNode> stdFullTrace = scopedLogs.stream()
+                .filter(node ->
+                        "trace-debug-std-full".equals(node.path("requestId").asString("")))
+                .toList();
+        assertThat(stdFullTrace)
+                .filteredOn(node -> OverbookingLogEvent.PRECHECK_DECISION_TRACE
+                        .eventName()
+                        .equals(node.path("event").asString("")))
+                .singleElement()
+                .satisfies(node -> assertThat(node.path("outcome").asString()).isEqualTo("FULL"));
+        assertThat(stdFullTrace)
+                .noneMatch(node -> OverbookingLogEvent.ADMISSION_DECISION_TRACE
+                                .eventName()
+                                .equals(node.path("event").asString(""))
+                        || OverbookingLogEvent.COMMIT_DECISION_TRACE
+                                .eventName()
+                                .equals(node.path("event").asString("")));
 
         Set<AdmissionReason> observedReasons = EnumSet.noneOf(AdmissionReason.class);
         for (JsonNode entry : admissionTraces) {
@@ -433,7 +488,7 @@ class StructuredLoggingTest {
 
         assertThat(baseCapacityCount).isPositive();
         assertThat(premiumBufferCount).isPositive();
-        assertThat(fullCount).isPositive();
+        assertThat(fullCount + earlyFullCount).isPositive();
         assertThat(duplicateCount).isPositive();
         assertThat(observedReasons)
                 .containsAnyOf(
