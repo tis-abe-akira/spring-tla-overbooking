@@ -1,4 +1,4 @@
-<!-- spec-meta: watches="spec/OverbookingSafe.tla,backend-guarded/src/main/java/com/example/overbooking/guarded/exception/OverbookingErrorCode.java,backend-guarded/src/main/java/com/example/overbooking/guarded/logging/OverbookingLogEvent.java,backend-guarded/src/main/resources/messages.properties,backend-guarded/src/main/resources/schema.sql,backend-guarded/src/main/resources/data.sql" snapshot-hash="37643a9df7dd" -->
+<!-- spec-meta: watches="spec/OverbookingSafe.tla,backend-guarded/src/main/java/com/example/overbooking/guarded/exception/OverbookingErrorCode.java,backend-guarded/src/main/java/com/example/overbooking/guarded/logging/OverbookingLogEvent.java,backend-guarded/src/main/resources/messages.properties,backend-guarded/src/main/resources/schema.sql,backend-guarded/src/main/resources/data.sql" snapshot-hash="984adb7f40d9" -->
 # データモデルと用語集
 
 ## はじめに（この文書の目的と対象業務）
@@ -20,6 +20,7 @@
 | STANDARD | 通常の申込者ランク。申込全体の 95% を想定している。正式枠にだけ入れる。 |
 | 同一人物 | 全角・半角の違い（英数字やスペース）をそろえ、前後の空白を除いた名前が同じ申込者。同じイベントに 1 件しか予約できない。 |
 | 待機キュー | 同時に申し込みが重なったとき、順番に処理するための待ち行列。 |
+| 早期満席判定 | 待機キューに並ぶ前に、その時点の予約済み件数が自分のランクの上限に達していないかを確かめること。達していれば、並ばずにすぐ満席として断る。 |
 | 追い越し | PREMIUM が、待っている STANDARD より先に処理されること。 |
 | 追い越し上限 | 1 人の STANDARD が追い越されてよい回数。現在は 3 回。上限に達した STANDARD は、次は必ず先に処理される。 |
 | 版番号 | 予約が確定するたびに 1 ずつ増える番号。同時更新の衝突を見つけるために使う。 |
@@ -78,7 +79,7 @@ stateDiagram-v2
 |---|---|---|---|---|
 | 対象イベントが存在しない | `EVENT_NOT_FOUND` | 404 | イベントが見つかりません | 警告 |
 | 入力内容が正しくない | `VALIDATION_ERROR` | 400 | 入力内容に誤りがあります | 警告 |
-| ランクの上限に達した（満席） | `EVENT_CAPACITY_EXCEEDED` | 409 | 予約上限に達しました | 情報 |
+| ランクの上限に達した（満席）。待機キューに並ぶ前の早期満席判定と、順番が来たときの確定時の判定の両方で返る | `EVENT_CAPACITY_EXCEEDED` | 409 | 予約上限に達しました | 情報 |
 | 同じ人がすでに予約済み | `DUPLICATE_RESERVATION` | 409 | 重複予約です | 警告 |
 | 受付待ちが中断された（システム停止など） | `OPTIMISTIC_LOCK_CONFLICT` | 409 | 楽観ロック競合が発生しました | 警告 |
 
@@ -90,6 +91,7 @@ stateDiagram-v2
 - **調査用（デバッグレベルを明示的に有効にしたときのみ）。** 次の二つの判断を 1 件ずつ記録し、「なぜその結果になったか」を後から説明できるようにします。
   - 入場判断: どの順番で待機キューから取り出されたか、PREMIUM が何人を追い越したか、追い越し上限で STANDARD が守られたか。
   - 確定判断: 正式枠と予備枠のどちらに入ったか、確定の前後で件数と版番号がどう変わったか。
+- 早期満席判定で断った申込は待機キューにも確定処理にも進まないので、入場判断と確定判断の記録は残りません。本番運用の「予約の拒否」の記録だけが残ります。
 - すべてのログには、リクエストを追跡するための識別子（`X-Request-Id`）が付きます。
 - 調査用ログは、`mise run logs:verify` でモデルのルールとの矛盾を機械的に検査できます。
 

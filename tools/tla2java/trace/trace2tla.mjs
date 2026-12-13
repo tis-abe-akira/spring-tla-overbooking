@@ -51,7 +51,10 @@ export function linearize(events) {
   }
   const lastRead = new Map()
   for (const e of events) {
-    if (e.step === 'tx.read') {
+    if (e.step === 'db.precheck') {
+      edge(writerOfVersion.get(e.version), e)
+      edge(e, writerOfVersion.get(e.version + 1))
+    } else if (e.step === 'tx.read') {
       lastRead.set(e.worker, e)
       edge(writerOfVersion.get(e.version), e)
       edge(e, writerOfVersion.get(e.version + 1))

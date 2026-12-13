@@ -69,20 +69,24 @@ description = "Run unit tests for the log trace verifier"
 run = "node --test scripts/verify-log-trace.test.mjs"
 
 [tasks."tla2java:gen"]
-description = "Generate Java from pure TLA+ operators using tools/tla2java/priority-scheduler.properties"
+description = "Generate Java from pure TLA+ operators using the mapping files in tools/tla2java/*.properties"
 depends = ["setup:tla"]
-run = "java -cp spec/.cache/tla2tools-v1.8.0.jar tools/tla2java/Tla2Java.java tools/tla2java/priority-scheduler.properties"
+run = [
+  "java -cp spec/.cache/tla2tools-v1.8.0.jar tools/tla2java/Tla2Java.java tools/tla2java/priority-scheduler.properties",
+  "java -cp spec/.cache/tla2tools-v1.8.0.jar tools/tla2java/Tla2Java.java tools/tla2java/overbooking-policy.properties",
+]
 
 [tasks."tla2java:check"]
 description = "Fail if generated Java or the TLC expected-value table is stale"
 depends = ["setup:tla"]
 run = [
   "java -cp spec/.cache/tla2tools-v1.8.0.jar tools/tla2java/Tla2Java.java tools/tla2java/priority-scheduler.properties --check",
+  "java -cp spec/.cache/tla2tools-v1.8.0.jar tools/tla2java/Tla2Java.java tools/tla2java/overbooking-policy.properties --check",
   "./tools/tla2java/conformance/table.sh --check",
 ]
 
 [tasks."tla2java:table"]
-description = "Regenerate the TLC expected-value table for the conformance test"
+description = "Regenerate the TLC expected-value tables for the conformance test"
 depends = ["setup:tla"]
 run = "./tools/tla2java/conformance/table.sh"
 

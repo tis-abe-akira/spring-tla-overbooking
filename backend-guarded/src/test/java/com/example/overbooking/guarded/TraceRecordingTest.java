@@ -43,6 +43,10 @@ class TraceRecordingTest {
             Map.entry("vip2", ApplicantTier.PREMIUM),
             Map.entry("vip3", ApplicantTier.PREMIUM));
 
+    /** Sent one at a time after the burst, when the event is full: they exercise the early capacity check. */
+    private static final List<Map.Entry<String, ApplicantTier>> LATE_ARRIVALS =
+            List.of(Map.entry("erin", ApplicantTier.STANDARD), Map.entry("vip4", ApplicantTier.PREMIUM));
+
     static final class Recorder implements StepProbe {
         private final AtomicLong seq = new AtomicLong();
         private final List<String> lines = new ArrayList<>();
@@ -129,6 +133,17 @@ class TraceRecordingTest {
         start.countDown();
         for (Thread t : threads) {
             t.join();
+        }
+        for (Map.Entry<String, ApplicantTier> request : LATE_ARRIVALS) {
+            Thread.ofVirtual()
+                    .start(() -> {
+                        try {
+                            service.reserve(EVENT_ID, request.getKey(), request.getValue());
+                        } catch (RuntimeException ignored) {
+                            // the event is full by now: FULL is the expected outcome
+                        }
+                    })
+                    .join();
         }
     }
 

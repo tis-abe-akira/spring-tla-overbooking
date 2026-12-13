@@ -46,7 +46,7 @@ flowchart TD
 モデルには 2 種類の部品があります。
 
 - **純粋な演算子**: `NextEligibleIndex`（次に誰を入れるか）のように、入力から答えを返すだけの計算です。状態を書き換えません。
-- **ステップ**: `Enqueue` / `Admit` / `Read` / `CasCommit` / `Release` のように、共有の状態を書き換え、複数のワーカーが入り乱れて実行する手順です。Java のロックやトランザクションの範囲と 1 対 1 に揃えています。
+- **ステップ**: `PreCheck` / `Enqueue` / `Admit` / `Read` / `CasCommit` / `Release` のように、共有の状態を書き換え、複数のワーカーが入り乱れて実行する手順です。Java のロックやトランザクションの範囲と 1 対 1 に揃えています。
 
 ### ③ 実装: `backend-guarded`
 
@@ -72,7 +72,7 @@ Java だけで完結するゲートは次のとおりです（どれも `./gradl
 
 | 対象 | 方法 | コマンド |
 |---|---|---|
-| a. 純粋な演算子 | `tools/tla2java` が TLA+ から Java をルールで生成します。TLC に 6,574 通りの入力で答えを計算させ、生成した Java と手書きの `PriorityScheduler` がその答えと一致するかを確かめます。本番で動くのは手書きのほうで、生成コードは答え合わせにだけ使います。 | `mise run tla2java:check` と `TlaConformanceUnitTest` |
+| a. 純粋な演算子 | `tools/tla2java` が TLA+ から Java をルールで生成します。TLC に入力を全通り（`NextEligibleIndex` は 6,574 通り、満席判定の `HasRoom` は 168 通り）計算させ、生成した Java と手書きの `PriorityScheduler` / `OverbookingPolicy` がその答えと一致するかを確かめます。本番で動くのは手書きのほうで、生成コードは答え合わせにだけ使います。 | `mise run tla2java:check` と `TlaConformanceUnitTest` |
 | b. 並行処理の手順 | Java を実際に並行で動かし、`StepProbe` で手順を記録します。その記録を TLA+ のステップに写して、TLC が仕様どおりの実行として再生できるかを確かめます。 | `mise run trace:validate` |
 | c. 実行ログ | 本番の構造化ログ（DEBUG の判断スナップショット）を、TLA+ の不変条件に照らして事後に検査します。 | `mise run logs:verify -- --file <ログ>` |
 

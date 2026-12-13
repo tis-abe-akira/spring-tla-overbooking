@@ -178,7 +178,7 @@ curl -i -X POST http://localhost:8082/api/events/1/reservations \
 仕様と実装の対応を、推論やレビューではなくツールで確かめます。詳細は [tools/tla2java/README.md](tools/tla2java/README.md) にあります。
 
 ```bash
-# 純粋演算子: TLA+ から生成した Java と手書きの Java を、TLC が出した 6,574 ケースと照合する
+# 純粋演算子: TLA+ から生成した Java と手書きの Java を、TLC が出したケース（`NextEligibleIndex` 6,574 件、`HasRoom` 168 件）と照合する
 mise run tla2java:check
 ./gradlew :backend-guarded:test --tests '*TlaConformanceUnitTest*'
 
@@ -188,7 +188,7 @@ mise run trace:validate
 
 確認するポイント:
 
-- `trace:validate` は、Java の `StepProbe` が記録した `lane.enqueue` / `lane.admit` / `tx.read` / `tx.decide` / `lane.release` を、`tools/tla2java/trace/trace-mapping.properties` の対応表で `Enqueue` / `Admit` / `Read` / `CasCommit` / `Release` へ写し、TLC に再生させます。30 回すべてが受理されます。
+- `trace:validate` は、Java の `StepProbe` が記録した `db.precheck` / `lane.enqueue` / `lane.admit` / `tx.read` / `tx.decide` / `lane.release` を、`tools/tla2java/trace/trace-mapping.properties` の対応表で `PreCheck` / `Enqueue` / `Admit` / `Read` / `CasCommit` / `Release` へ写し、TLC に再生させます。30 回すべてが受理されます。
 - このゲートを作る過程で、仕様と実装の原子性のズレが 4 つ見つかり、仕様と実装を 1 対 1 に揃えました。うち 1 つは実害のあるバグでした。CAS 競合のあと、コミット枠の返却とキュー先頭への再投入が別々のステップだったため、その間に待機中の `PREMIUM` が追い越し回数に数えられずに出庫でき、追い越し上限 `K` が破れていました（TLC の反例と `PriorityAdmissionQueueUnitTest` で再現し、`releaseAndRequeue` で修正）。
 - 4 つ目は、CI でまれに（記録の約 7%）並べ替えに失敗したことで見つかりました。仕様の `Read` はイベントの行と「その人が予約済みか」を一度に読みますが、Java は 2 回のクエリに分けていたため、その間に別の予約が確定すると、どの順番でも説明できない記録になりました。判定結果（`DUPLICATE`）は正しかったので実害はありませんでした。`EventRepository.findForCommit` で 1 回の SQL にまとめ、300 本の記録で失敗が 0 件になることを確かめています。
 
@@ -241,7 +241,7 @@ mise run trace:validate
 | `mise run spec:confirm-freeze` | レビュー済みの `human-freeze` ブロックの `verified-hash` を更新する |
 | `mise run logs:verify` | 構造化 JSON ログを `OverbookingLogEvent` スキーマと TLA+ 不変条件に照らして事後検査する |
 | `mise run logs:verify:test` | `scripts/verify-log-trace.mjs` の単体テストを実行する |
-| `mise run tla2java:gen` | `OverbookingSafe` の純粋演算子から Java（`GeneratedPriorityScheduler`）を生成する |
+| `mise run tla2java:gen` | `OverbookingSafe` の純粋演算子から Java（`GeneratedPriorityScheduler`、`GeneratedOverbookingPolicy`）を生成する |
 | `mise run tla2java:table` | 照合テスト用の TLC 期待値テーブルを作り直す |
 | `mise run tla2java:check` | 生成コードと TLC 期待値テーブルが最新かを検査する |
 | `mise run trace:validate` | 並行実行を記録し、各回が `OverbookingSafe` の振る舞いとして再生できるかを TLC で検査する |

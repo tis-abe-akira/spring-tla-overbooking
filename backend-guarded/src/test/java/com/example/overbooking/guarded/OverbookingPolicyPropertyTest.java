@@ -134,4 +134,39 @@ class OverbookingPolicyPropertyTest {
 
         assertThat(dequeuedIds).isEqualTo(enqueuedIds);
     }
+
+    /**
+     * The early capacity check (PreCheck) rejects exactly when the reservation count has reached the tier limit, and
+     * whatever it rejects the commit-time check would also reject, at that count and at every later (larger) count.
+     */
+    @Property
+    void earlyFullRejectionMatchesTierLimitAndIsNeverAcceptedAtCommit(
+            @ForAll @IntRange(min = 0, max = 120) int capacity,
+            @ForAll @IntRange(min = 0, max = 30) int overbookingLimit,
+            @ForAll @IntRange(min = 0, max = 200) int reservedCount,
+            @ForAll @IntRange(min = 0, max = 20) int laterCommits,
+            @ForAll ApplicantTier tier) {
+
+        EventState atArrival =
+                new EventState(1L, "Early check", capacity, overbookingLimit, reservedCount, reservedCount);
+        int tierLimit = tier == ApplicantTier.PREMIUM ? capacity + overbookingLimit : capacity;
+        boolean earlyPass = OverbookingPolicy.hasCapacity(atArrival, tier);
+
+        assertThat(earlyPass).isEqualTo(reservedCount < tierLimit);
+        if (!earlyPass) {
+            EventState atCommit = new EventState(
+                    1L,
+                    "Early check",
+                    capacity,
+                    overbookingLimit,
+                    reservedCount + laterCommits,
+                    reservedCount + laterCommits);
+            assertThat(OverbookingPolicy.evaluate(atCommit, atCommit.version(), tier, "late-guest", false))
+                    .isInstanceOf(ReservationDecision.Full.class);
+        }
+        if (tier == ApplicantTier.STANDARD && earlyPass) {
+            assertThat(OverbookingPolicy.hasCapacity(atArrival, ApplicantTier.PREMIUM))
+                    .isTrue();
+        }
+    }
 }

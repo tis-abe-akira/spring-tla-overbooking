@@ -60,7 +60,7 @@
 | --- | --- | --- | --- | --- | --- |
 | `EVENT_NOT_FOUND` | `404` | `urn:overbooking:event-not-found` | `error.overbooking.event_not_found` | `WARN` | 指定した `eventId` が存在しない（モデル外の入力境界） |
 | `VALIDATION_ERROR` | `400` | `urn:overbooking:validation-error` | `error.overbooking.validation_error` | `WARN` | リクエストの Bean Validation 違反（モデル外の入力境界） |
-| `EVENT_CAPACITY_EXCEEDED` | `409` | `urn:overbooking:capacity-exceeded` | `error.overbooking.capacity_exceeded` | `INFO` | 対象ランクの上限超過（`WithinAllowedLimit` / `StandardWithinBaseCapacity` の拒否遷移 `Full`） |
+| `EVENT_CAPACITY_EXCEEDED` | `409` | `urn:overbooking:capacity-exceeded` | `error.overbooking.capacity_exceeded` | `INFO` | 対象ランクの上限超過。待機キューに入る前の早期判定（`OverbookingSafe` の `PreCheck`、`PreCheckFollowsTierLimit`）と確定時の判定（`WithinAllowedLimit` / `StandardWithinBaseCapacity` の拒否遷移 `Full`）の両方で返す |
 | `DUPLICATE_RESERVATION` | `409` | `urn:overbooking:duplicate-reservation` | `error.overbooking.duplicate_reservation` | `WARN` | 正規化済み `guestName` の重複申込（`NoDuplicateGuest` の拒否遷移 `Duplicate`） |
 | `OPTIMISTIC_LOCK_CONFLICT` | `409` | `urn:overbooking:optimistic-lock-conflict` | `error.overbooking.optimistic_lock_conflict` | `WARN` | 受付待機中のスレッド割り込み（シャットダウン時など）。CAS 競合そのものは内部リトライで解消するため、この応答にはならない |
 

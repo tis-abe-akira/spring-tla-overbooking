@@ -1,10 +1,10 @@
-<!-- spec-meta: watches="spec/OverbookingSafe.tla,spec/OverbookingSafe.cfg,backend-guarded/src/main/java/com/example/overbooking/guarded/domain/OverbookingPolicy.java,backend-guarded/src/main/java/com/example/overbooking/guarded/domain/PriorityScheduler.java,backend-guarded/src/main/java/com/example/overbooking/guarded/service/PriorityAdmissionQueue.java,backend-guarded/src/main/java/com/example/overbooking/guarded/service/ReservationCommitter.java,backend-guarded/src/main/java/com/example/overbooking/guarded/exception/OverbookingErrorCode.java,backend-guarded/src/main/resources/application.yml" snapshot-hash="7c9bbb110faf" -->
+<!-- spec-meta: watches="spec/OverbookingSafe.tla,spec/OverbookingSafe.cfg,backend-guarded/src/main/java/com/example/overbooking/guarded/domain/OverbookingPolicy.java,backend-guarded/src/main/java/com/example/overbooking/guarded/domain/PriorityScheduler.java,backend-guarded/src/main/java/com/example/overbooking/guarded/service/PriorityAdmissionQueue.java,backend-guarded/src/main/java/com/example/overbooking/guarded/service/ReservationCommitter.java,backend-guarded/src/main/java/com/example/overbooking/guarded/service/EventReservationService.java,backend-guarded/src/main/java/com/example/overbooking/guarded/exception/OverbookingErrorCode.java,backend-guarded/src/main/resources/application.yml" snapshot-hash="fd1fc509c2e6" -->
 # UC-01: 予約を受け付ける（ランク別の予備枠・優先待機・重複防止）
 
 ## はじめに（この文書の目的と対象業務）
 
 - **対象とする業務と背景:** 本システムは、定員のあるイベント枠に対して多数の予約申込を同時に受け付ける業務を扱います。人気のイベントでは受付開始直後に申込が集中し、素朴な先着処理だけでは「定員を超えて確定してしまう」「同じ人が連打で二重に予約してしまう」「優先すべき上位会員が通常会員に埋もれてしまう」といった問題が起きます。本業務では、予備枠を上位会員（PREMIUM）専用に確保し、待ち行列で PREMIUM を優先しながらも通常会員（STANDARD）が永遠に待たされない上限（追い越し上限）を設けることで、優先制御と公平性を両立します。
-- **この文書で定義し合意すること:** 申込を受け付けてから「確定」または「拒否」を返すまでの業務ルール（基本フロー、優先待機の仕組み、同時更新が衝突したときの扱い、拒否条件、システム全体で常に守る 7 つの約束）を定義します。業務担当者が「このルールで現場の期待に合っているか」を合意するための中心文書です。
+- **この文書で定義し合意すること:** 申込を受け付けてから「確定」または「拒否」を返すまでの業務ルール（基本フロー、待機キューに並ぶ前の早期満席判定、優先待機の仕組み、同時更新が衝突したときの扱い、拒否条件、システム全体で常に守る 8 つの約束）を定義します。業務担当者が「このルールで現場の期待に合っているか」を合意するための中心文書です。
 - **想定読者と関連文書:** 業務担当者・PdM・開発者を想定しています。本文で使う用語やエラー文言の定義は [データモデルと用語集](data-model.md)、挙動を画面上で試す手順は [UI-01: 画面仕様と操作マニュアル](UI-01_screen-spec-and-manual.md) を参照してください。
 - **対象外（スコープ外）:** 決済、キャンセル、複数イベントの同時管理、および利用者の認証は本仕様の対象外です。
 
@@ -25,12 +25,15 @@
 ## 3. 基本フロー（正常系）
 
 1. 申込者が名前とランクを指定して申し込む（名前の前後の空白は取り除かれる）。
-2. システムが申込を待機キューに入れる。
-3. 順番が来たら、次の順で判定する。
+2. システムが、その時点の予約済み件数を確かめる（早期満席判定）。そのランクの上限にすでに達していれば、待機キューに並ばせず、すぐに満席として拒否する。上限は、STANDARD が正式枠の 100 件、PREMIUM が正式枠と予備枠を合わせた 110 件。
+3. 上限に達していなければ、システムが申込を待機キューの末尾に入れる。
+4. 順番が来たら、次の順で判定する。並んでいる間にほかの申込が確定して上限に達することがあるため、満席の判定はここでもう一度行う。
    1. 同じ名前がすでに予約済みなら、重複として拒否する。
    2. そのランクの上限に達していれば、満席として拒否する。上限は、STANDARD が正式枠の 100 件、PREMIUM が正式枠と予備枠を合わせた 110 件。
    3. 上限に達していなければ、予約を確定し、件数と版番号を 1 増やす。
-4. 結果（確定または拒否の理由）を申込者に返す。
+5. 結果（確定または拒否の理由）を申込者に返す。
+
+例（正式枠 100 件、予備枠 10 件）: 予約済みが 99 件なら、STANDARD も PREMIUM も待機キューに並ぶ。100 件なら、STANDARD はすぐに満席で断られ、PREMIUM は並ぶ。110 件なら、どちらもすぐに満席で断られる。
 
 ## 4. 優先待機のルール
 
@@ -58,8 +61,9 @@
 | 状況 | 結果 | エラーコード |
 |---|---|---|
 | 同じ名前の予約がすでにある | 拒否（409） | `DUPLICATE_RESERVATION` |
-| STANDARD が正式枠 100 件に達している | 拒否（409） | `EVENT_CAPACITY_EXCEEDED` |
-| PREMIUM が合計上限 110 件に達している | 拒否（409） | `EVENT_CAPACITY_EXCEEDED` |
+| 申し込んだ時点で、STANDARD なら正式枠 100 件、PREMIUM なら合計上限 110 件に達している | 待機キューに並ばずにすぐ拒否（409） | `EVENT_CAPACITY_EXCEEDED` |
+| 並んでいる間に、STANDARD なら正式枠 100 件、PREMIUM なら合計上限 110 件に達した | 順番が来た時点で拒否（409） | `EVENT_CAPACITY_EXCEEDED` |
+| 満席のイベントに、すでに予約済みの人が同じ名前でもう一度申し込んだ | 早期満席判定は満席だけを見るので、満席として拒否（409） | `EVENT_CAPACITY_EXCEEDED` |
 | システム停止などで受付待ちが中断された | 拒否（409） | `OPTIMISTIC_LOCK_CONFLICT` |
 | 存在しないイベントを指定した | 拒否（404） | `EVENT_NOT_FOUND` |
 | 名前が空、または全角スペースだけなど入力が不正 | 拒否（400） | `VALIDATION_ERROR` |
@@ -76,6 +80,7 @@
 5. **件数が実態と一致する。** 予約済み件数は、実際の予約の件数と一致する。
 6. **確定のたびに 1 ずつ進む。** 件数と版番号は、確定のたびにちょうど 1 ずつ増え、拒否では変わらない。
 7. **待ちは必ず終わる。** 申込は、最終的に確定か拒否のどちらかで必ず終わる。
+8. **満席なら待たせない。** 申し込んだ時点でランクの上限に達している申込は、待機キューに並ばずに満席で断られる。上限に達していない申込は、必ず待機キューに並ぶ。
 
 ## 8. ガードなし版との違い（比較用）
 
@@ -92,9 +97,9 @@
 
 ## 9. 検証手段と限界
 
-- **モデル検査（TLA+）。** 正式枠 2、予備枠 1、追い越し上限 1、5 人（STANDARD 3 人と PREMIUM 2 人、同名の組を含む）で、起こりうる全ての順序を網羅して確認しています（99,440 通りの状態）。**限界:** 小さな規模での網羅確認であり、任意の人数に対する証明ではありません。
+- **モデル検査（TLA+）。** 正式枠 2、予備枠 1、追い越し上限 1、5 人（STANDARD 3 人と PREMIUM 2 人、同名の組を含む）で、起こりうる全ての順序を網羅して確認しています（169,346 通りの状態）。**限界:** 小さな規模での網羅確認であり、任意の人数に対する証明ではありません。
 - **自動テスト。** 実際の規模（100 + 10、200 件同時）で、同時実行、エラー応答、ログ出力を確認しています。
-- **ミューテーションテスト。** 実装をわざと壊して、テストがそれに気づけるかを確認しています（126 件中 124 件を検出）。
+- **ミューテーションテスト。** 実装をわざと壊して、テストがそれに気づけるかを確認しています（168 件中 165 件を検出）。
 - **ログの事後検査。** 調査用ログを、第 7 節の不変条件と突き合わせます。**限界:** 検査できるのは「ログに出た範囲」です。ログに出ない判断の誤りは検出できません。
 - **この仕様が扱わないこと。** 決済、キャンセル、複数イベントの同時管理、利用者の認証は対象外です。
 
@@ -104,3 +109,5 @@
 2. 満席のとき、STANDARD に「予備枠は PREMIUM 専用」と伝える文言は必要か。
 3. 同時更新が衝突したときに、回数の上限なく自動でやり直す仕様でよいか（やり直しは合計上限に達するまでに必ず終わる）。
 4. キャンセルや枠の再開放が必要になった場合、この不変条件のうち見直すものはどれか。
+5. 満席のイベントへの同じ人の再申込を、「重複」ではなく「満席」として断ってよいか。
+6. 早期満席判定のあと並んでいる間に埋まった場合は、待ったうえで満席として断られる。この待ち時間を許容してよいか。
