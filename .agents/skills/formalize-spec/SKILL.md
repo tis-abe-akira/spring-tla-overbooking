@@ -7,13 +7,13 @@ description: Turn a business rule from a natural-language memo into a TLA+ / Plu
 
 The **memo** is the source; the **model** is what TLC checks; the implementation is written from the model afterwards with `implement-from-spec`. This skill ends when the model is **green** on every gate below. Implementation work is out of scope: hand it to `implement-from-spec`.
 
-Every path, command and tool below is named by its role (memo, safe model, bug model, atomic unit, translator rule table, gate). The **binding** `.agents/formal-binding.md` says what each role is in this repository.
+Every path, command and tool below is named by its role (memo, safe model, bug model, atomic unit, translator rule table, gate). The **binding** says what each role is for one app: `.agents/formal-binding.md` in the app's own folder, so a repository with several apps holds one per app. Use the binding nearest to the files you change, walking up to the repository root.
 
 ## Steps
 
 ### 0. Read the binding
 
-Read `.agents/formal-binding.md`. When it is missing, copy `binding-template.md` (next to this file) to that path and fill it with the user: the memo, the model files, where the implementation's locks, SQL statements and transactions live, and the gate commands. A project starting from zero writes the memo and a first safe model whose only invariant is the rule the app exists to protect.
+Find and read the binding. When there is none, copy `binding-template.md` (next to this file) to `<app folder>/.agents/formal-binding.md` and fill it with the user: the memo, the model files, where the implementation's locks, SQL statements and transactions live, and the gate commands. A project starting from zero writes the memo and a first safe model whose only invariant is the rule the app exists to protect. When the project has no command to run TLC yet, use `run-tlc.sh` next to this file (`run-tlc.sh <path/to/Model.tla>`; exit code 0 no violation, 12 safety violation, 13 liveness violation) and write that command into the binding's gate rows.
 
 Done when every role used below has a value or `none` in the binding.
 
@@ -40,7 +40,7 @@ When the binding names a translator rule table, stay inside its constructs, so t
 
 ### 4. Cut steps at the implementation's atomic units
 
-Each PlusCal label is one **atomic unit** of the implementation: one hold of a lock, one SQL statement, or one transaction. Before writing labels, write down which unit each label will be, using the binding's atomic-unit locations. When one unit would need two labels, or one label would need two units, change the design until they match.
+Each PlusCal label is one **atomic unit** of the implementation: one hold of a lock, one SQL statement, or one transaction. A wait that releases the lock (`Condition.await`, `Object.wait`, a database lock released by commit) ends the unit: the code before the wait and the code after it are two labels, and other processes can run in between. Before writing labels, write down which unit each label will be, using the binding's atomic-unit locations. When one unit would need two labels, or one label would need two units, change the design until they match.
 
 A mismatch here is invisible to TLC: the model proves a system that is more atomic than the code. In the reference project four such gaps were found later by trace validation: a check and a write merged in one label but split in code, one read done as two SQL queries, a check order that differed, and a release-then-requeue split over two lock holds that let a request overtake uncounted, which was a real bug. Done when every label has its named unit.
 
@@ -53,7 +53,7 @@ When the binding has a bug model and the rule protects against a race, the bug m
 Run each command from the binding and read its result:
 
 1. **Model check (safe)**: no invariant or property violated. Record states generated, distinct states and depth.
-2. **Red check** for every new invariant or property in the ledger: break the guard that protects it (one edit), run the safe model check, and see TLC report that invariant. Revert the edit. An invariant that stays green with its guard removed checks nothing; strengthen it.
+2. **Red check** for every new invariant or property in the ledger: break the one place that keeps it true (one edit), run the safe model check, and see TLC report that invariant or property. That place is usually a guard; for an invariant the structure keeps true (one barber, one lock), it is the step that restores the invariant, and for a temporal property it can be a process's fairness. Revert the edit. An invariant that stays green after the edit checks nothing; strengthen it.
 3. **Model check (bug)**: still reports a violation, with the exit code the binding gives.
 4. `git diff --exit-code -- <model folder>` after the safe model check: the PlusCal translation is committed.
 

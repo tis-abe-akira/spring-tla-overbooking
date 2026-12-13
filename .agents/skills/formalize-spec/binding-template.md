@@ -1,6 +1,6 @@
 # Formal binding: <app name>
 
-Binds the skills `formalize-spec` and `implement-from-spec` to this repository. Save as `.agents/formal-binding.md`. Fill every row; write `none` for a role this project lacks. A gate written `none` is reported as **not covered** in every hand-off and report, so the gap stays visible.
+Binds the skills `formalize-spec` and `implement-from-spec` to one app. Save as `<app folder>/.agents/formal-binding.md` (the repository root when it holds one app). Fill every row; write `none` for a role this project lacks. A gate written `none` is reported as **not covered** in every hand-off and report, so the gap stays visible.
 
 ## Specification
 
@@ -39,8 +39,8 @@ All rows `none` when the project has no translator; pure operators are then chec
 
 | Gate | Command | Green when |
 |---|---|---|
-| model check (safe) | | no violation |
-| model check (bug) | or `none` | violation reported (give the exit code) |
+| model check (safe) | e.g. `.agents/skills/formalize-spec/run-tlc.sh spec/<Model>.tla` | no violation (exit 0) |
+| model check (bug) | or `none` | violation reported (exit 12 for an invariant, 13 for a property) |
 | build and tests | | all pass |
 | translator current | or `none` | no stale output |
 | regenerate translator output | or `none` | (generators, not gates) |
