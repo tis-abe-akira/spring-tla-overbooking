@@ -215,7 +215,7 @@ public class EventReservationService {
         totalWaitMs = permit.waitMs();
 
         while (true) {
-            ReservationCommitter.CommitAttempt attempt;
+            ReservationCommitter.CommitAttempt attempt = null;
             try {
                 attempt = reservationCommitter.tryCommit(eventId, normalizedGuestName, tier);
             } catch (DomainException ex) {
@@ -230,7 +230,9 @@ public class EventReservationService {
                         totalWaitMs);
                 return new ReserveExecution.Failed(ex, overtakenCount, casRetries, totalWaitMs);
             } finally {
-                admissionQueue.release(eventId);
+                if (!(attempt instanceof ReservationCommitter.CommitAttempt.CasConflict)) {
+                    admissionQueue.release(eventId);
+                }
             }
 
             switch (attempt) {
@@ -334,7 +336,7 @@ public class EventReservationService {
             long eventId, String normalizedGuestName, ApplicantTier tier, int previousOvertakenCount, boolean requeue) {
         try {
             PriorityAdmissionQueue.AdmissionPermit permit = requeue
-                    ? admissionQueue.requeueAndAcquire(eventId, tier, previousOvertakenCount)
+                    ? admissionQueue.releaseAndRequeue(eventId, tier, previousOvertakenCount)
                     : admissionQueue.acquire(eventId, tier);
             logAdmissionDecision(eventId, normalizedGuestName, permit);
             return permit;

@@ -6,10 +6,13 @@ import com.example.overbooking.guarded.domain.PriorityScheduler;
 import com.example.overbooking.guarded.domain.QueuedRequest;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.ReentrantLock;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
@@ -28,20 +31,36 @@ public class PriorityAdmissionQueue {
 
     private final int maxOvertakes;
     private final int maxConcurrentCommits;
+    private final StepProbe probe;
     private final ConcurrentMap<Long, Lane> lanes = new ConcurrentHashMap<>();
 
+    @Autowired
     public PriorityAdmissionQueue(
             @Value("${lab.guarded.max-overtakes:3}") int maxOvertakes,
-            @Value("${lab.guarded.max-concurrent-commits:4}") int maxConcurrentCommits) {
+            @Value("${lab.guarded.max-concurrent-commits:4}") int maxConcurrentCommits,
+            ObjectProvider<StepProbe> probe) {
+        this(maxOvertakes, maxConcurrentCommits, probe.getIfAvailable(() -> StepProbe.NONE));
+    }
+
+    public PriorityAdmissionQueue(int maxOvertakes, int maxConcurrentCommits) {
+        this(maxOvertakes, maxConcurrentCommits, StepProbe.NONE);
+    }
+
+    private PriorityAdmissionQueue(int maxOvertakes, int maxConcurrentCommits, StepProbe probe) {
         this.maxOvertakes = maxOvertakes;
         this.maxConcurrentCommits = maxConcurrentCommits;
+        this.probe = probe;
     }
 
     public AdmissionPermit acquire(long eventId, ApplicantTier tier) throws InterruptedException {
         return lane(eventId).enqueueAndAwait(tier, 0, false);
     }
 
-    public AdmissionPermit requeueAndAcquire(long eventId, ApplicantTier tier, int previousOvertakenCount)
+    /**
+     * Gives back the caller's commit slot and puts it at the head of the queue in one step, so no other waiter can
+     * be admitted while the caller is out of the queue (the CAS-retry path of OverbookingSafe's Release step).
+     */
+    public AdmissionPermit releaseAndRequeue(long eventId, ApplicantTier tier, int previousOvertakenCount)
             throws InterruptedException {
         return lane(eventId).enqueueAndAwait(tier, previousOvertakenCount, true);
     }
@@ -74,6 +93,7 @@ public class PriorityAdmissionQueue {
             try {
                 if (activeCommits > 0) {
                     activeCommits--;
+                    probe.record("lane.release", Map.of("requeue", false));
                     turnAvailable.signalAll();
                 }
             } finally {
@@ -108,9 +128,23 @@ public class PriorityAdmissionQueue {
             lock.lock();
             try {
                 if (atHead) {
+                    if (activeCommits > 0) {
+                        activeCommits--;
+                    }
                     queue.addFirst(entry);
+                    probe.record("lane.release", Map.of("requeue", true));
+                    turnAvailable.signalAll();
                 } else {
                     queue.add(entry);
+                    probe.record(
+                            "lane.enqueue",
+                            Map.of(
+                                    "tier",
+                                    tier.name(),
+                                    "maxOvertakes",
+                                    maxOvertakes,
+                                    "maxConcurrentCommits",
+                                    maxConcurrentCommits));
                 }
 
                 while (!isMyTurn(node)) {
@@ -126,6 +160,9 @@ public class PriorityAdmissionQueue {
                 PriorityScheduler.DequeuedResult<WaiterNode> dequeued =
                         PriorityScheduler.dequeueNext(queue, maxOvertakes);
                 activeCommits++;
+                probe.record(
+                        "lane.admit",
+                        Map.of("selectedIndex", dequeued.decision().selectedIndex()));
                 long waitMs = (System.nanoTime() - startNanos) / 1_000_000L;
                 return new AdmissionPermit(
                         dequeued.overtakenCount(),

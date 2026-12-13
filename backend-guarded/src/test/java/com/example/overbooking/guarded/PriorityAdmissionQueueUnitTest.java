@@ -6,12 +6,16 @@ import com.example.overbooking.guarded.domain.AdmissionDecisionSnapshot;
 import com.example.overbooking.guarded.domain.AdmissionReason;
 import com.example.overbooking.guarded.domain.ApplicantTier;
 import com.example.overbooking.guarded.service.PriorityAdmissionQueue;
+import com.example.overbooking.guarded.service.StepProbe;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import org.springframework.beans.factory.support.StaticListableBeanFactory;
 
 class PriorityAdmissionQueueUnitTest {
 
@@ -70,7 +74,7 @@ class PriorityAdmissionQueueUnitTest {
         AtomicReference<PriorityAdmissionQueue.AdmissionPermit> thirdPremiumPermit = new AtomicReference<>();
         CountDownLatch allDone = new CountDownLatch(4);
 
-        Thread s1 = startWaiter(queue, ApplicantTier.STANDARD, false, 0, permit -> {
+        Thread s1 = startWaiter(queue, ApplicantTier.STANDARD, permit -> {
             standardPermit.set(permit);
             admissionOrder.add("S1");
             queue.release(EVENT_ID);
@@ -78,7 +82,7 @@ class PriorityAdmissionQueueUnitTest {
         });
         awaitWaitingCount(queue, 1);
 
-        Thread p1 = startWaiter(queue, ApplicantTier.PREMIUM, false, 0, permit -> {
+        Thread p1 = startWaiter(queue, ApplicantTier.PREMIUM, permit -> {
             firstPremiumPermit.set(permit);
             admissionOrder.add("P1");
             queue.release(EVENT_ID);
@@ -86,14 +90,14 @@ class PriorityAdmissionQueueUnitTest {
         });
         awaitWaitingCount(queue, 2);
 
-        Thread p2 = startWaiter(queue, ApplicantTier.PREMIUM, false, 0, permit -> {
+        Thread p2 = startWaiter(queue, ApplicantTier.PREMIUM, permit -> {
             admissionOrder.add("P2");
             queue.release(EVENT_ID);
             allDone.countDown();
         });
         awaitWaitingCount(queue, 3);
 
-        Thread p3 = startWaiter(queue, ApplicantTier.PREMIUM, false, 0, permit -> {
+        Thread p3 = startWaiter(queue, ApplicantTier.PREMIUM, permit -> {
             thirdPremiumPermit.set(permit);
             admissionOrder.add("P3");
             queue.release(EVENT_ID);
@@ -137,49 +141,41 @@ class PriorityAdmissionQueueUnitTest {
     }
 
     @Test
-    void requeueAndAcquirePlacesCallerAtHeadPreservingOvertakenCount() throws Exception {
+    void releaseAndRequeuePlacesCallerAtHeadPreservingOvertakenCount() throws Exception {
         PriorityAdmissionQueue queue = new PriorityAdmissionQueue(2, 1);
         queue.acquire(EVENT_ID, ApplicantTier.STANDARD);
 
         List<String> admissionOrder = new CopyOnWriteArrayList<>();
-        AtomicReference<PriorityAdmissionQueue.AdmissionPermit> requeuedPermit = new AtomicReference<>();
-        CountDownLatch allDone = new CountDownLatch(3);
+        CountDownLatch allDone = new CountDownLatch(2);
 
-        Thread tailStandard = startWaiter(queue, ApplicantTier.STANDARD, false, 0, permit -> {
+        Thread tailStandard = startWaiter(queue, ApplicantTier.STANDARD, permit -> {
             admissionOrder.add("TailS");
             queue.release(EVENT_ID);
             allDone.countDown();
         });
         awaitWaitingCount(queue, 1);
 
-        Thread retriedStandard = startWaiter(queue, ApplicantTier.STANDARD, true, 2, permit -> {
-            requeuedPermit.set(permit);
-            admissionOrder.add("RetryS");
+        Thread laterPremium = startWaiter(queue, ApplicantTier.PREMIUM, permit -> {
+            admissionOrder.add("LateP");
             queue.release(EVENT_ID);
             allDone.countDown();
         });
         awaitWaitingCount(queue, 2);
 
-        Thread laterPremium = startWaiter(queue, ApplicantTier.PREMIUM, false, 0, permit -> {
-            admissionOrder.add("LateP");
-            queue.release(EVENT_ID);
-            allDone.countDown();
-        });
-        awaitWaitingCount(queue, 3);
-
+        PriorityAdmissionQueue.AdmissionPermit requeued = queue.releaseAndRequeue(EVENT_ID, ApplicantTier.STANDARD, 2);
+        admissionOrder.add("RetryS");
         queue.release(EVENT_ID);
 
         assertThat(allDone.await(500, TimeUnit.MILLISECONDS)).isTrue();
         tailStandard.join(500);
-        retriedStandard.join(500);
         laterPremium.join(500);
 
         assertThat(admissionOrder).containsExactly("RetryS", "LateP", "TailS");
-        assertThat(requeuedPermit.get().overtakenCount()).isEqualTo(2);
-        assertThat(requeuedPermit.get().requeued()).isTrue();
-        assertThat(requeuedPermit.get().activeCommitsAfter()).isEqualTo(1);
-        assertThat(requeuedPermit.get().maxConcurrentCommits()).isEqualTo(1);
-        assertThat(requeuedPermit.get().decision())
+        assertThat(requeued.overtakenCount()).isEqualTo(2);
+        assertThat(requeued.requeued()).isTrue();
+        assertThat(requeued.activeCommitsAfter()).isEqualTo(1);
+        assertThat(requeued.maxConcurrentCommits()).isEqualTo(1);
+        assertThat(requeued.decision())
                 .isEqualTo(new AdmissionDecisionSnapshot(
                         ApplicantTier.STANDARD,
                         AdmissionReason.STANDARD_OVERTAKE_LIMIT_REACHED,
@@ -191,6 +187,92 @@ class PriorityAdmissionQueueUnitTest {
                         2,
                         0,
                         2));
+    }
+
+    @Test
+    void releaseAndRequeueKeepsABlockingStandardAheadOfAPremiumWaitingForTheSlot() throws Exception {
+        PriorityAdmissionQueue queue = new PriorityAdmissionQueue(1, 1);
+        queue.acquire(EVENT_ID, ApplicantTier.STANDARD);
+
+        List<String> admissionOrder = new CopyOnWriteArrayList<>();
+        CountDownLatch premiumDone = new CountDownLatch(1);
+        Thread premium = startWaiter(queue, ApplicantTier.PREMIUM, permit -> {
+            admissionOrder.add("P");
+            queue.release(EVENT_ID);
+            premiumDone.countDown();
+        });
+        awaitWaitingCount(queue, 1);
+
+        PriorityAdmissionQueue.AdmissionPermit retried = queue.releaseAndRequeue(EVENT_ID, ApplicantTier.STANDARD, 1);
+        admissionOrder.add("S");
+        queue.release(EVENT_ID);
+
+        assertThat(premiumDone.await(500, TimeUnit.MILLISECONDS)).isTrue();
+        premium.join(500);
+        assertThat(admissionOrder).containsExactly("S", "P");
+        assertThat(retried.overtakenCount()).isEqualTo(1);
+        assertThat(retried.decision().reason()).isEqualTo(AdmissionReason.STANDARD_OVERTAKE_LIMIT_REACHED);
+    }
+
+    @Test
+    @Timeout(5)
+    void releaseAndRequeueWakesAPremiumThatMayOvertakeANonBlockingStandard() throws Exception {
+        PriorityAdmissionQueue queue = new PriorityAdmissionQueue(3, 1);
+        queue.acquire(EVENT_ID, ApplicantTier.STANDARD);
+
+        List<String> admissionOrder = new CopyOnWriteArrayList<>();
+        CountDownLatch premiumDone = new CountDownLatch(1);
+        Thread premium = startWaiter(queue, ApplicantTier.PREMIUM, permit -> {
+            admissionOrder.add("P");
+            queue.release(EVENT_ID);
+            premiumDone.countDown();
+        });
+        awaitWaitingCount(queue, 1);
+
+        PriorityAdmissionQueue.AdmissionPermit retried = queue.releaseAndRequeue(EVENT_ID, ApplicantTier.STANDARD, 0);
+        admissionOrder.add("S");
+        queue.release(EVENT_ID);
+
+        assertThat(premiumDone.await(500, TimeUnit.MILLISECONDS)).isTrue();
+        premium.join(500);
+        assertThat(admissionOrder).containsExactly("P", "S");
+        assertThat(retried.overtakenCount()).isEqualTo(1);
+    }
+
+    @Test
+    void releaseAndRequeueWithoutAHeldSlotDoesNotFreeAnotherCallersSlot() throws Exception {
+        PriorityAdmissionQueue queue = new PriorityAdmissionQueue(3, 1);
+
+        queue.releaseAndRequeue(EVENT_ID, ApplicantTier.STANDARD, 0);
+
+        assertThat(queue.activeCommits(EVENT_ID)).isEqualTo(1);
+    }
+
+    @Test
+    void reportsEveryLaneStepToTheProbeInOrder() throws Exception {
+        List<String> steps = new CopyOnWriteArrayList<>();
+        StepProbe probe =
+                (step, fields) -> steps.add(step + (fields.containsKey("requeue") ? fields.get("requeue") : ""));
+        PriorityAdmissionQueue queue = new PriorityAdmissionQueue(
+                3, 2, new StaticListableBeanFactory(Map.of("probe", probe)).getBeanProvider(StepProbe.class));
+
+        queue.acquire(EVENT_ID, ApplicantTier.STANDARD);
+        queue.releaseAndRequeue(EVENT_ID, ApplicantTier.STANDARD, 0);
+        queue.release(EVENT_ID);
+
+        assertThat(steps)
+                .containsExactly("lane.enqueue", "lane.admit", "lane.releasetrue", "lane.admit", "lane.releasefalse");
+    }
+
+    @Test
+    void worksWithoutAProbeBean() throws Exception {
+        PriorityAdmissionQueue queue =
+                new PriorityAdmissionQueue(3, 1, new StaticListableBeanFactory().getBeanProvider(StepProbe.class));
+
+        queue.acquire(EVENT_ID, ApplicantTier.STANDARD);
+        queue.release(EVENT_ID);
+
+        assertThat(queue.activeCommits(EVENT_ID)).isZero();
     }
 
     @Test
@@ -209,7 +291,7 @@ class PriorityAdmissionQueueUnitTest {
         awaitWaitingCount(queue, 1);
 
         CountDownLatch healthyAcquired = new CountDownLatch(1);
-        Thread healthyWaiter = startWaiter(queue, ApplicantTier.STANDARD, false, 0, permit -> {
+        Thread healthyWaiter = startWaiter(queue, ApplicantTier.STANDARD, permit -> {
             healthyAcquired.countDown();
             queue.release(EVENT_ID);
         });
@@ -250,18 +332,10 @@ class PriorityAdmissionQueueUnitTest {
         void accept(PriorityAdmissionQueue.AdmissionPermit permit);
     }
 
-    private static Thread startWaiter(
-            PriorityAdmissionQueue queue,
-            ApplicantTier tier,
-            boolean requeue,
-            int previousOvertaken,
-            PermitConsumer onPermit) {
+    private static Thread startWaiter(PriorityAdmissionQueue queue, ApplicantTier tier, PermitConsumer onPermit) {
         return Thread.ofVirtual().start(() -> {
             try {
-                PriorityAdmissionQueue.AdmissionPermit permit = requeue
-                        ? queue.requeueAndAcquire(EVENT_ID, tier, previousOvertaken)
-                        : queue.acquire(EVENT_ID, tier);
-                onPermit.accept(permit);
+                onPermit.accept(queue.acquire(EVENT_ID, tier));
             } catch (InterruptedException ex) {
                 Thread.currentThread().interrupt();
             }
