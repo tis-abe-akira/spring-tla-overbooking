@@ -12,8 +12,10 @@ import com.example.overbooking.guarded.logging.OverbookingLogEvent;
 import com.example.overbooking.guarded.repository.EventRepository;
 import com.example.overbooking.guarded.repository.ReservationRepository;
 import java.time.Instant;
+import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -32,16 +34,33 @@ public class ReservationCommitter {
 
     private final EventRepository eventRepository;
     private final ReservationRepository reservationRepository;
+    private final StepProbe probe;
 
-    public ReservationCommitter(EventRepository eventRepository, ReservationRepository reservationRepository) {
+    public ReservationCommitter(
+            EventRepository eventRepository,
+            ReservationRepository reservationRepository,
+            ObjectProvider<StepProbe> probe) {
         this.eventRepository = eventRepository;
         this.reservationRepository = reservationRepository;
+        this.probe = probe.getIfAvailable(() -> StepProbe.NONE);
     }
 
     @Transactional
     public CommitAttempt tryCommit(long eventId, String normalizedGuestName, ApplicantTier tier) {
         EventState event = eventRepository.findById(eventId).orElseThrow(() -> new EventNotFoundException(eventId));
-        if (reservationRepository.existsByEventIdAndGuestName(eventId, normalizedGuestName)) {
+        boolean alreadyBooked = reservationRepository.existsByEventIdAndGuestName(eventId, normalizedGuestName);
+        probe.record(
+                "tx.read",
+                Map.of(
+                        "guest", normalizedGuestName,
+                        "tier", tier.name(),
+                        "reservedCount", event.reservedCount(),
+                        "version", event.version(),
+                        "alreadyBooked", alreadyBooked,
+                        "capacity", event.capacity(),
+                        "overbookingLimit", event.overbookingLimit()));
+        if (alreadyBooked) {
+            probe.record("tx.decide", Map.of("result", "DUPLICATE", "detectedBy", "READ"));
             logCommitDecision(
                     event,
                     normalizedGuestName,
@@ -54,6 +73,7 @@ public class ReservationCommitter {
             throw new DuplicateReservationException(eventId, normalizedGuestName);
         }
         if (!OverbookingPolicy.hasCapacity(event, tier)) {
+            probe.record("tx.decide", Map.of("result", "FULL"));
             logCommitDecision(
                     event,
                     normalizedGuestName,
@@ -68,6 +88,7 @@ public class ReservationCommitter {
         int updated =
                 eventRepository.incrementReservedCountIfVersionMatches(eventId, event.version(), event.tierLimit(tier));
         if (updated == 0) {
+            probe.record("tx.decide", Map.of("result", "CAS_CONFLICT"));
             logCommitDecision(
                     event,
                     normalizedGuestName,
@@ -81,6 +102,15 @@ public class ReservationCommitter {
         }
         try {
             ReservationRecord saved = reservationRepository.insert(eventId, normalizedGuestName, tier, Instant.now());
+            probe.record(
+                    "tx.decide",
+                    Map.of(
+                            "result",
+                            "CONFIRMED",
+                            "reservedCountAfter",
+                            event.reservedCount() + 1,
+                            "versionAfter",
+                            event.version() + 1));
             String slotZone = event.reservedCount() < event.capacity() ? "BASE_CAPACITY" : "PREMIUM_BUFFER";
             logCommitDecision(
                     event,
@@ -93,6 +123,7 @@ public class ReservationCommitter {
                     "NONE");
             return new CommitAttempt.Confirmed(saved, event.reservedCount() + 1, event.version() + 1);
         } catch (DataIntegrityViolationException ex) {
+            probe.record("tx.decide", Map.of("result", "DUPLICATE", "detectedBy", "UNIQUE"));
             logCommitDecision(
                     event,
                     normalizedGuestName,

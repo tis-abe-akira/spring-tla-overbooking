@@ -21,6 +21,13 @@ jobs:
       - uses: jdx/mise-action@v2
       - uses: gradle/actions/setup-gradle@v4
       - run: ./gradlew check --console=plain
+      - uses: actions/cache@v4
+        with:
+          path: spec/.cache
+          key: tla2tools-v1.8.0
+      - run: mise run setup:tla
+      - name: Recorded concurrent runs replay as OverbookingSafe behaviors (TLC trace validation)
+        run: ./tools/tla2java/trace/validate.sh
 
   mutation:
     name: Mutation testing (PITest)
@@ -66,5 +73,7 @@ jobs:
           fi
       - name: PlusCal translation is committed
         run: git diff --exit-code -- spec/
+      - name: Generated Java and TLC conformance table are up to date
+        run: mise run tla2java:check
       - run: mise run spec:check
       - run: mise run logs:verify:test

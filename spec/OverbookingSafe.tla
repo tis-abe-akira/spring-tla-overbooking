@@ -129,7 +129,7 @@ variables
     waitQueue = << >>,
     \* 各ワーカーが後続の PREMIUM に追い越された回数
     overtaken = [w \in Workers |-> 0],
-    \* 現在 AdmitAndRead 〜 CasCommit の間にある並行コミット中のワーカー数
+    \* 現在 Admit 〜 Release の間にある並行コミット中のワーカー数
     activeCommits = 0;
 
 \* Workers の各要素が 1 つの並行リクエストとして非決定的にインターリーブ実行される
@@ -146,9 +146,9 @@ begin
     Enqueue:
         waitQueue := Append(waitQueue, self);
 
-    \* ラベル 2 (AdmitAndRead):
-    \* 並行コミット枠に空きがあり、かつ優先スケジューラが自分を選んだときだけ出庫して読み取る。
-    AdmitAndRead:
+    \* ラベル 2 (Admit): PriorityAdmissionQueue のレーンのロック内で行う出庫。
+    \* 並行コミット枠に空きがあり、かつ優先スケジューラが自分を選んだときだけキューから外れて枠を 1 つ取る。
+    Admit:
         await activeCommits < MaxConcurrentCommits
             /\ Len(waitQueue) > 0
             /\ waitQueue[NextEligibleIndex(waitQueue, overtaken)] = self;
@@ -157,46 +157,55 @@ begin
             waitQueue := RemoveAt(waitQueue, idx);
         end with;
         activeCommits := activeCommits + 1;
+
+    \* ラベル 3 (Read): ReservationCommitter のトランザクション冒頭の読み取り。
+    \* 出庫とは別のステップなので、出庫してから読むまでの間に他のワーカーのコミットが割り込める。
+    Read:
         observedCount := reservedCount;
         observedVersion := version;
         alreadyBooked := GuestBooked(reservations, WorkerGuest[self]);
 
-    \* ラベル 3 (CasCommit):
-    \* 1 トランザクション内の原子的更新 (UNIQUE 制約 + WHERE id = ? AND version = ?) に対応。
-    \*   1. 既に同名予約済み -> "duplicate" (409 DUPLICATE_RESERVATION)
-    \*   2. 自分のランク上限に到達済み -> "full" (409 EVENT_CAPACITY_EXCEEDED)
-    \*   3. version 一致 -> 予約確定 ("confirmed") し version を +1
-    \*   4. version 不一致 (CAS 競合) -> キュー先頭へ戻して AdmitAndRead へ再投入 (409 で落とさない)
+    \* ラベル 4 (CasCommit):
+    \* 同じトランザクション内の判定と更新に対応。判定の順番も ReservationCommitter と同じにする。
+    \*   1. 読み取り時点で同名予約済み -> "duplicate" (409 DUPLICATE_RESERVATION)
+    \*   2. 読み取り時点で自分のランク上限に到達済み -> "full" (409 EVENT_CAPACITY_EXCEEDED)
+    \*   3. version 一致 (WHERE id = ? AND version = ? の UPDATE が 1 行更新) -> INSERT へ進む
+    \*      3a. UNIQUE (event_id, guest_name) 違反 -> "duplicate" (UPDATE ごとロールバック)
+    \*      3b. それ以外 -> 予約確定 ("confirmed") し version を +1
+    \*   4. version 不一致 (CAS 競合) -> outcome は "pending" のまま Release へ進み、再投入する
+    \*      UPDATE が空振りしたので INSERT は行われず、UNIQUE 制約もここでは効かない
     CasCommit:
-        activeCommits := activeCommits - 1;
-        if alreadyBooked \/ GuestBooked(reservations, WorkerGuest[self]) then
+        if alreadyBooked then
             outcome := "duplicate";
-            observedCount := 0;
-            observedVersion := 0;
-            alreadyBooked := FALSE;
         elsif observedCount >= TierLimit(self) then
             outcome := "full";
-            observedCount := 0;
-            observedVersion := 0;
-            alreadyBooked := FALSE;
         elsif version = observedVersion then
-            reservedCount := reservedCount + 1;
-            version := version + 1;
-            reservations := Append(
-                reservations,
-                [worker |-> self, guest |-> WorkerGuest[self], tier |-> WorkerTier[self]]
-            );
-            outcome := "confirmed";
-            observedCount := 0;
-            observedVersion := 0;
-            alreadyBooked := FALSE;
-        else
+            if GuestBooked(reservations, WorkerGuest[self]) then
+                outcome := "duplicate";
+            else
+                reservedCount := reservedCount + 1;
+                version := version + 1;
+                reservations := Append(
+                    reservations,
+                    [worker |-> self, guest |-> WorkerGuest[self], tier |-> WorkerTier[self]]
+                );
+                outcome := "confirmed";
+            end if;
+        end if;
+        \* 使い終わったローカル変数を初期化し、意味のない状態分岐を削減する
+        observedCount := 0;
+        observedVersion := 0;
+        alreadyBooked := FALSE;
+
+    \* ラベル 5 (Release): トランザクション後にレーンのロック内でコミット枠を返す。
+    \* CAS 競合なら、枠の返却とキュー先頭への再投入を同じロック内で行う (PriorityAdmissionQueue.releaseAndRequeue)。
+    \* 2 つを別のステップにすると、キューから外れている間に PREMIUM が追い越し回数に数えられずに出庫でき、
+    \* BoundedOvertakes が実装上は破れる。
+    Release:
+        activeCommits := activeCommits - 1;
+        if outcome = "pending" then
             waitQueue := <<self>> \o waitQueue;
-            \* 使い終わったローカル変数を初期化し、意味のない状態分岐を削減する
-            observedCount := 0;
-            observedVersion := 0;
-            alreadyBooked := FALSE;
-            goto AdmitAndRead;
+            goto Admit;
         end if;
 end process;
 
@@ -229,70 +238,78 @@ Init == (* Global variables *)
 
 Enqueue(self) == /\ pc[self] = "Enqueue"
                  /\ waitQueue' = Append(waitQueue, self)
-                 /\ pc' = [pc EXCEPT ![self] = "AdmitAndRead"]
+                 /\ pc' = [pc EXCEPT ![self] = "Admit"]
                  /\ UNCHANGED << reservedCount, version, reservations, 
                                  overtaken, activeCommits, observedCount, 
                                  observedVersion, alreadyBooked, outcome >>
 
-AdmitAndRead(self) == /\ pc[self] = "AdmitAndRead"
-                      /\   activeCommits < MaxConcurrentCommits
-                         /\ Len(waitQueue) > 0
-                         /\ waitQueue[NextEligibleIndex(waitQueue, overtaken)] = self
-                      /\ LET idx == NextEligibleIndex(waitQueue, overtaken) IN
-                           /\ overtaken' = UpdateOvertaken(waitQueue, idx, overtaken)
-                           /\ waitQueue' = RemoveAt(waitQueue, idx)
-                      /\ activeCommits' = activeCommits + 1
-                      /\ observedCount' = [observedCount EXCEPT ![self] = reservedCount]
-                      /\ observedVersion' = [observedVersion EXCEPT ![self] = version]
-                      /\ alreadyBooked' = [alreadyBooked EXCEPT ![self] = GuestBooked(reservations, WorkerGuest[self])]
-                      /\ pc' = [pc EXCEPT ![self] = "CasCommit"]
-                      /\ UNCHANGED << reservedCount, version, reservations, 
-                                      outcome >>
+Admit(self) == /\ pc[self] = "Admit"
+               /\   activeCommits < MaxConcurrentCommits
+                  /\ Len(waitQueue) > 0
+                  /\ waitQueue[NextEligibleIndex(waitQueue, overtaken)] = self
+               /\ LET idx == NextEligibleIndex(waitQueue, overtaken) IN
+                    /\ overtaken' = UpdateOvertaken(waitQueue, idx, overtaken)
+                    /\ waitQueue' = RemoveAt(waitQueue, idx)
+               /\ activeCommits' = activeCommits + 1
+               /\ pc' = [pc EXCEPT ![self] = "Read"]
+               /\ UNCHANGED << reservedCount, version, reservations, 
+                               observedCount, observedVersion, alreadyBooked, 
+                               outcome >>
+
+Read(self) == /\ pc[self] = "Read"
+              /\ observedCount' = [observedCount EXCEPT ![self] = reservedCount]
+              /\ observedVersion' = [observedVersion EXCEPT ![self] = version]
+              /\ alreadyBooked' = [alreadyBooked EXCEPT ![self] = GuestBooked(reservations, WorkerGuest[self])]
+              /\ pc' = [pc EXCEPT ![self] = "CasCommit"]
+              /\ UNCHANGED << reservedCount, version, reservations, waitQueue, 
+                              overtaken, activeCommits, outcome >>
 
 CasCommit(self) == /\ pc[self] = "CasCommit"
-                   /\ activeCommits' = activeCommits - 1
-                   /\ IF alreadyBooked[self] \/ GuestBooked(reservations, WorkerGuest[self])
+                   /\ IF alreadyBooked[self]
                          THEN /\ outcome' = [outcome EXCEPT ![self] = "duplicate"]
-                              /\ observedCount' = [observedCount EXCEPT ![self] = 0]
-                              /\ observedVersion' = [observedVersion EXCEPT ![self] = 0]
-                              /\ alreadyBooked' = [alreadyBooked EXCEPT ![self] = FALSE]
-                              /\ pc' = [pc EXCEPT ![self] = "Done"]
                               /\ UNCHANGED << reservedCount, version, 
-                                              reservations, waitQueue >>
+                                              reservations >>
                          ELSE /\ IF observedCount[self] >= TierLimit(self)
                                     THEN /\ outcome' = [outcome EXCEPT ![self] = "full"]
-                                         /\ observedCount' = [observedCount EXCEPT ![self] = 0]
-                                         /\ observedVersion' = [observedVersion EXCEPT ![self] = 0]
-                                         /\ alreadyBooked' = [alreadyBooked EXCEPT ![self] = FALSE]
-                                         /\ pc' = [pc EXCEPT ![self] = "Done"]
                                          /\ UNCHANGED << reservedCount, 
-                                                         version, reservations, 
-                                                         waitQueue >>
+                                                         version, reservations >>
                                     ELSE /\ IF version = observedVersion[self]
-                                               THEN /\ reservedCount' = reservedCount + 1
-                                                    /\ version' = version + 1
-                                                    /\ reservations' =                 Append(
-                                                                           reservations,
-                                                                           [worker |-> self, guest |-> WorkerGuest[self], tier |-> WorkerTier[self]]
-                                                                       )
-                                                    /\ outcome' = [outcome EXCEPT ![self] = "confirmed"]
-                                                    /\ observedCount' = [observedCount EXCEPT ![self] = 0]
-                                                    /\ observedVersion' = [observedVersion EXCEPT ![self] = 0]
-                                                    /\ alreadyBooked' = [alreadyBooked EXCEPT ![self] = FALSE]
-                                                    /\ pc' = [pc EXCEPT ![self] = "Done"]
-                                                    /\ UNCHANGED waitQueue
-                                               ELSE /\ waitQueue' = <<self>> \o waitQueue
-                                                    /\ observedCount' = [observedCount EXCEPT ![self] = 0]
-                                                    /\ observedVersion' = [observedVersion EXCEPT ![self] = 0]
-                                                    /\ alreadyBooked' = [alreadyBooked EXCEPT ![self] = FALSE]
-                                                    /\ pc' = [pc EXCEPT ![self] = "AdmitAndRead"]
+                                               THEN /\ IF GuestBooked(reservations, WorkerGuest[self])
+                                                          THEN /\ outcome' = [outcome EXCEPT ![self] = "duplicate"]
+                                                               /\ UNCHANGED << reservedCount, 
+                                                                               version, 
+                                                                               reservations >>
+                                                          ELSE /\ reservedCount' = reservedCount + 1
+                                                               /\ version' = version + 1
+                                                               /\ reservations' =                 Append(
+                                                                                      reservations,
+                                                                                      [worker |-> self, guest |-> WorkerGuest[self], tier |-> WorkerTier[self]]
+                                                                                  )
+                                                               /\ outcome' = [outcome EXCEPT ![self] = "confirmed"]
+                                               ELSE /\ TRUE
                                                     /\ UNCHANGED << reservedCount, 
                                                                     version, 
                                                                     reservations, 
                                                                     outcome >>
-                   /\ UNCHANGED overtaken
+                   /\ observedCount' = [observedCount EXCEPT ![self] = 0]
+                   /\ observedVersion' = [observedVersion EXCEPT ![self] = 0]
+                   /\ alreadyBooked' = [alreadyBooked EXCEPT ![self] = FALSE]
+                   /\ pc' = [pc EXCEPT ![self] = "Release"]
+                   /\ UNCHANGED << waitQueue, overtaken, activeCommits >>
 
-worker(self) == Enqueue(self) \/ AdmitAndRead(self) \/ CasCommit(self)
+Release(self) == /\ pc[self] = "Release"
+                 /\ activeCommits' = activeCommits - 1
+                 /\ IF outcome[self] = "pending"
+                       THEN /\ waitQueue' = <<self>> \o waitQueue
+                            /\ pc' = [pc EXCEPT ![self] = "Admit"]
+                       ELSE /\ pc' = [pc EXCEPT ![self] = "Done"]
+                            /\ UNCHANGED waitQueue
+                 /\ UNCHANGED << reservedCount, version, reservations, 
+                                 overtaken, observedCount, observedVersion, 
+                                 alreadyBooked, outcome >>
+
+worker(self) == Enqueue(self) \/ Admit(self) \/ Read(self)
+                   \/ CasCommit(self) \/ Release(self)
 
 (* Allow infinite stuttering to prevent deadlock on termination. *)
 Terminating == /\ \A self \in ProcSet: pc[self] = "Done"

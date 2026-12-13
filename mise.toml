@@ -67,3 +67,29 @@ run = "node scripts/verify-log-trace.mjs"
 [tasks."logs:verify:test"]
 description = "Run unit tests for the log trace verifier"
 run = "node --test scripts/verify-log-trace.test.mjs"
+
+[tasks."tla2java:gen"]
+description = "Generate Java from pure TLA+ operators using tools/tla2java/priority-scheduler.properties"
+depends = ["setup:tla"]
+run = "java -cp spec/.cache/tla2tools-v1.8.0.jar tools/tla2java/Tla2Java.java tools/tla2java/priority-scheduler.properties"
+
+[tasks."tla2java:check"]
+description = "Fail if generated Java or the TLC expected-value table is stale"
+depends = ["setup:tla"]
+run = [
+  "java -cp spec/.cache/tla2tools-v1.8.0.jar tools/tla2java/Tla2Java.java tools/tla2java/priority-scheduler.properties --check",
+  "./tools/tla2java/conformance/table.sh --check",
+]
+
+[tasks."tla2java:table"]
+description = "Regenerate the TLC expected-value table for the conformance test"
+depends = ["setup:tla"]
+run = "./tools/tla2java/conformance/table.sh"
+
+[tasks."trace:validate"]
+description = "Record concurrent reservation runs and check each one replays as an OverbookingSafe behavior with TLC"
+depends = ["setup:tla"]
+run = [
+  "./gradlew :backend-guarded:test --tests '*TraceRecordingTest*'",
+  "./tools/tla2java/trace/validate.sh",
+]
