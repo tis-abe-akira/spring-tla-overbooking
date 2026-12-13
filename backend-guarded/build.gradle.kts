@@ -31,6 +31,7 @@ dependencies {
 
 spotless {
     java {
+        targetExclude("src/main/java/**/generated/**")
         palantirJavaFormat()
         removeUnusedImports()
         forbidWildcardImports()
