@@ -74,7 +74,7 @@ Tell the user the rule, the tests added, and the test result.
 
 - **スキルあり、なしの比較**（実験用ブランチ `exp/skill-effect` と `exp/skill-effect-control`）: 同じ課題を 1 回ずつ。出来上がったモデルも、全ゲートの結果もほぼ同じでした。差が出たのは終わる条件で、`trace:validate` を 3 回まわしたのはスキルありの側だけでした。ブランチ内の [docs/experiments/skill-effect.md](https://github.com/tis-abe-akira/spring-tla-overbooking/blob/exp/skill-effect/docs/experiments/skill-effect.md) に記録があります。
 - **別の題材（居眠り床屋）**（実験用ブランチ `exp/sleeping-barber-v2`）: 改善後のスキルと仕様メモだけを、前提知識のないサブエージェント 2 体に別々に渡しました。判定基準を実行の前に固定し、ゲートの再実行と、2 体に教えないバグの仕込みで検査した結果、**12 項目すべてに 2 体とも合格**しました。TLC の状態数は 2 体で一致し（8,405 状態、うち異なる状態 3,481、深さ 18）、仕込んだバグ 5 種を 2 体とも 5 件すべて落としました。詳細は [exp/sleeping-barber-v2 の README](https://github.com/tis-abe-akira/spring-tla-overbooking/blob/exp/sleeping-barber-v2/README.md) にあります。
-- 先に予備実験（[exp/sleeping-barber](https://github.com/tis-abe-akira/spring-tla-overbooking/blob/exp/sleeping-barber/barbershop/EXPERIMENT.md)）を行い、スキルの抜けが 5 つ見つかりました（1 つのリポジトリに対応表が 1 つしか置けない、TLC の実行手段がない、など）。これを直した版で、上の実験を行っています。
+- 先に予備実験（[exp/barbershop-v1](https://github.com/tis-abe-akira/spring-tla-overbooking/blob/exp/barbershop-v1/EXPERIMENT.md)）を行い、スキルの抜けが 5 つ見つかりました（1 つのリポジトリに対応表が 1 つしか置けない、TLC の実行手段がない、など）。これを直した版で、上の実験を行っています。
 
 ## 今後の課題
 
