@@ -4,6 +4,8 @@
 
 | ファイル | 内容 |
 | --- | --- |
+| `BarberBug.chart.svg` | バグあり版の図（画像） |
+| `BarberSafe.chart.svg` | 修正版の図（画像） |
 | `BarberBug.chart.mmd` / `BarberBug.report.md` | バグあり版。`NoSleepingWithWaiting` が破れる経路（3 ステップ）を含む |
 | `BarberSafe.chart.mmd` / `BarberSafe.report.md` | 修正版。5 つのルールがすべて成り立つ |
 | `*.cfg` | 図用の TLC 設定（`spec/` の設定より小さい） |

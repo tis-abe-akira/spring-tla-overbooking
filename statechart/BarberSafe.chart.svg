@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="pele pele-state" viewBox="0 0 1096 889" width="1096" height="889" style="max-width:100%;height:auto;--_bg:var(--pele-bg,#fff);--_fg:var(--pele-fg,#1f1f1f);--_m:var(--pele-muted,#6e6e6e);--_l:var(--pele-line,#1f1f1f);--_s:var(--pele-surface,#f3f3f3);--_a:var(--pele-surface-alt,#e6e6e6);--_b:var(--pele-border,#8a8a8a);--_c:var(--pele-accent,#5b7bd5);color:var(--_fg);--_tw:var(--pele-title-weight,bold);--_fm:var(--pele-font-mono,monospace);font:16px sans-serif;letter-spacing:normal;word-spacing:normal;text-transform:none;direction:ltr;font-family:var(--pele-font,sans-serif)" fill="var(--_fg)" role="graphics-document document" aria-roledescription="state"><style>.pele {
+  --pele-bg: #ffffff;
+  --pele-fg: #1c1c1c;
+  --pele-muted: #656565;
+  --pele-line: #808080;
+  --pele-surface: #fcfcfc;
+  --pele-surface-alt: #f1f1f1;
+  --pele-border: #c9c9c9;
+}
+.pele .blue rect { fill: #c3e0ff; }
+.pele .orange rect { fill: #f0d3bf; }
+.pele .purple rect { fill: #e3d5ff; }
+.pele .yellow rect { fill: #f0dcbf; }
+.pele .teal rect { fill: #bfe3df; }
+.pele .tan rect { fill: #e5d9ce; }
+.pele .pink rect { fill: #ffcbe6; }
+.pele .breaks rect {
+  fill: #ffecee !important;
+  stroke: #e72e3b !important;
+  stroke-width: 2.5px !important;
+}
+.pele .breaks text {
+  fill: #cd2834 !important;
+}
+.pele .mayBreak rect {
+  fill: #fff3e6 !important;
+  stroke: #e8730c !important;
+  stroke-width: 2.5px !important;
+}
+.pele .mayBreak text {
+  fill: #b85a06 !important;
+}
+.pele .bugPath rect {
+  stroke: #1680f3 !important;
+  stroke-width: 2.5px !important;
+}
+.pele .repeats rect {
+  stroke: #9b35d6 !important;
+  stroke-width: 2.5px !important;
+  stroke-dasharray: 6 3;
+}
+@media (prefers-color-scheme: dark) {
+  .pele {
+    --pele-bg: #1f1f1f;
+    --pele-fg: #f5f5f5;
+    --pele-muted: #acacac;
+    --pele-line: #939393;
+    --pele-surface: #121212;
+    --pele-surface-alt: #2c2c2c;
+    --pele-border: #4e4e4e;
+  }
+  .pele .blue rect { fill: #1b3857; }
+  .pele .orange rect { fill: #573117; }
+  .pele .purple rect { fill: #3c2e57; }
+  .pele .yellow rect { fill: #573d17; }
+  .pele .teal rect { fill: #174641; }
+  .pele .tan rect { fill: #3d3127; }
+  .pele .pink rect { fill: #57233e; }
+  .pele .breaks rect {
+    fill: #2e2021 !important;
+    stroke: #cf2b35 !important;
+  }
+  .pele .breaks text {
+    fill: #ff6463 !important;
+  }
+  .pele .mayBreak rect {
+    fill: #2e2619 !important;
+    stroke: #d0700f !important;
+  }
+  .pele .mayBreak text {
+    fill: #ffa257 !important;
+  }
+  .pele .bugPath rect {
+    stroke: #116dd2 !important;
+  }
+  .pele .repeats rect {
+    stroke: #9a3fcf !important;
+  }
+}
+</style><text class="pele-title" font-weight="var(--_tw)" text-anchor="middle" xml:space="preserve"><tspan x="548" y="25.6">居眠り床屋 待合1脚 客2人</tspan></text><g transform="translate(0,36)"><g class="pele-clusters"><g class="pele-cluster pele-state-composite" data-id="legend"><rect x="269" y="8" width="818.85" height="130" rx="10" fill="var(--_a)" fill-opacity="0.5" stroke="var(--_b)"/><path d="M269,44H1087.85" fill="none" stroke="var(--_b)"/><text class="pele-cluster-label" x="678.42" y="31.6" text-anchor="middle">Legend</text></g></g><g class="pele-edges" fill="none" stroke="var(--_l)" stroke-linecap="round"><g class="pele-edge pele-transition" data-id="edge0"><path d="M222,138L222,175"/><path class="pele-marker" d="M222,182L218.64,174L225.36,174Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge pele-transition" data-id="edge1"><path d="M162,244L162,252.09C162,257.3 120,257.3 120,262.5L120,306"/><path class="pele-marker" d="M120,313L116.64,305L123.36,305Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge pele-transition" data-id="edge2"><path d="M303,244L303,257C303,285 427.34,285 427.34,313L427.34,776"/><path class="pele-marker" d="M427.34,783L423.98,775L430.7,775Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge pele-transition" data-id="edge3"><path d="M120,357L120,419"/><path class="pele-marker" d="M120,426L116.64,418L123.36,418Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge pele-transition" data-id="edge4"><path d="M465.45,806C491.45,798 491.45,830 472.14,824.06"/><path class="pele-marker" d="M465.45,822L474.08,821.14L472.11,827.56Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge pele-transition" data-id="edge5"><path d="M293.45,783L293.45,770C293.45,762.01 117.55,759.24 117.55,751.25L117.55,670C117.55,642 186,642 186,614L186,608"/><path class="pele-marker" d="M186,601L189.36,609L182.64,609Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge pele-transition" data-id="edge6"><path d="M120,488L120,531.5C120,538.44 186,538.44 186,545.38L186,550"/><path class="pele-marker" d="M186,557L182.64,549L189.36,549Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge pele-transition" data-id="edge7"><path d="M242,601L242,609.09C242,614.3 310.45,614.3 310.45,619.5L310.45,663"/><path class="pele-marker" d="M310.45,670L307.09,662L313.81,662Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge pele-transition" data-id="edge8"><path d="M242,557L242,544C242,516 308,516 308,488L308,313C308,285 287,285 287,257L287,251"/><path class="pele-marker" d="M287,244L290.36,252L283.64,252Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge pele-transition" data-id="edge9"><path d="M310.45,714L310.45,776"/><path class="pele-marker" d="M310.45,783L307.09,775L313.81,775Z" fill="var(--_l)" stroke="none"/></g></g><g class="pele-edge-labels" font-size="14"><g class="pele-edge-label" data-id="edge1"><rect x="46" y="264.5" width="148" height="21" rx="3" fill="var(--_bg)"/><text x="120" y="279.9" text-anchor="middle">待合が空だと確認する</text></g><g class="pele-edge-label" data-id="edge2"><rect x="381.34" y="446.5" width="92" height="21" rx="3" fill="var(--_bg)"/><text x="427.34" y="461.9" text-anchor="middle">客が来て座る</text></g><g class="pele-edge-label" data-id="edge3"><rect x="74" y="377.5" width="92" height="21" rx="3" fill="var(--_bg)"/><text x="120" y="392.9" text-anchor="middle">客が来て座る</text></g><g class="pele-edge-label" data-id="edge4"><rect x="497.45" y="803.5" width="148" height="21" rx="3" fill="var(--_bg)"/><text x="571.45" y="818.9" text-anchor="middle">客が来るが満席で帰る</text></g><g class="pele-edge-label" data-id="edge5"><rect x="43.55" y="681.5" width="148" height="21" rx="3" fill="var(--_bg)"/><text x="117.55" y="696.9" text-anchor="middle">床屋が先頭の客を呼ぶ</text></g><g class="pele-edge-label" data-id="edge6"><rect x="53" y="508.5" width="134" height="21" rx="3" fill="var(--_bg)"/><text x="120" y="523.9" text-anchor="middle">起こされて客を呼ぶ</text></g><g class="pele-edge-label" data-id="edge7"><rect x="264.45" y="621.5" width="92" height="21" rx="3" fill="var(--_bg)"/><text x="310.45" y="636.9" text-anchor="middle">客が来て座る</text></g><g class="pele-edge-label" data-id="edge8"><rect x="262" y="446.5" width="92" height="21" rx="3" fill="var(--_bg)"/><text x="308" y="461.9" text-anchor="middle">散髪が終わる</text></g><g class="pele-edge-label" data-id="edge9"><rect x="264.45" y="734.5" width="92" height="21" rx="3" fill="var(--_bg)"/><text x="310.45" y="749.9" text-anchor="middle">散髪が終わる</text></g></g><g class="pele-nodes"><g class="pele-node pele-state blue bugPath" data-id="s0" transform="translate(222,213)"><rect x="-112" y="-31" width="224" height="62" rx="10" fill="var(--_s)" stroke="var(--_b)"/><text class="pele-label" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-4.9">床屋は待合を確認中、待合</tspan><tspan x="0" y="16.1">は空</tspan></text></g><g class="pele-node pele-state purple mayBreak bugPath" data-id="s1" transform="translate(120,335)"><rect x="-112" y="-22" width="224" height="44" rx="10" fill="var(--_s)" stroke="var(--_b)" style="fill:#fff3e6;stroke:#e8730c;stroke-width:2.5px;"/><text class="pele-label" style="fill:#b85a06;" x="0" y="5.6" text-anchor="middle">床屋は寝ている、待合は空</text></g><g class="pele-node pele-state blue bugPath" data-id="s2" transform="translate(353.45,814)"><rect x="-112" y="-31" width="224" height="62" rx="10" fill="var(--_s)" stroke="var(--_b)"/><text class="pele-label" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-4.9">床屋は待合を確認中、待合</tspan><tspan x="0" y="16.1">に 1 人</tspan></text></g><g class="pele-node pele-state purple" data-id="s3" transform="translate(120,457)"><rect x="-112" y="-31" width="224" height="62" rx="10" fill="var(--_s)" stroke="var(--_b)"/><text class="pele-label" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-4.9">床屋は起こされた、待合に</tspan><tspan x="0" y="16.1">1 人</tspan></text></g><g class="pele-node pele-state teal bugPath" data-id="s4" transform="translate(214,579)"><rect x="-80" y="-22" width="160" height="44" rx="10" fill="var(--_s)" stroke="var(--_b)"/><text class="pele-label" x="0" y="5.6" text-anchor="middle">散髪中、待合は空</text></g><g class="pele-node pele-state teal" data-id="s5" transform="translate(310.45,692)"><rect x="-88.9" y="-22" width="177.79" height="44" rx="10" fill="var(--_s)" stroke="var(--_b)"/><text class="pele-label" x="0" y="5.6" text-anchor="middle">散髪中、待合に 1 人</text></g><g class="pele-node pele-state-start" data-id="root_start" transform="translate(222,131)"><circle r="7" fill="var(--_l)"/></g><g class="pele-node pele-state blue" data-id="lg0" transform="translate(313.45,91)"><rect x="-28.45" y="-22" width="56.9" height="44" rx="10" fill="var(--_s)" stroke="var(--_b)"/><text class="pele-label" x="0" y="5.6" text-anchor="middle">idle</text></g><g class="pele-node pele-state purple" data-id="lg1" transform="translate(427.69,91)"><rect x="-45.79" y="-22" width="91.58" height="44" rx="10" fill="var(--_s)" stroke="var(--_b)"/><text class="pele-label" x="0" y="5.6" text-anchor="middle">sleeping</text></g><g class="pele-node pele-state teal" data-id="lg2" transform="translate(557.04,91)"><rect x="-43.56" y="-22" width="87.12" height="44" rx="10" fill="var(--_s)" stroke="var(--_b)"/><text class="pele-label" x="0" y="5.6" text-anchor="middle">working</text></g><g class="pele-node pele-state mayBreak" data-id="lg3" transform="translate(735.74,91)"><rect x="-95.14" y="-31" width="190.27" height="62" rx="10" fill="var(--_s)" stroke="var(--_b)" style="fill:#fff3e6;stroke:#e8730c;stroke-width:2.5px;"/><text class="pele-label" style="fill:#b85a06;" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-4.9">Breaks NoDeadlock in</tspan><tspan x="0" y="16.1">some cases</tspan></text></g><g class="pele-node pele-state bugPath" data-id="lg4" transform="translate(971.36,91)"><rect x="-100.49" y="-31" width="200.98" height="62" rx="10" fill="var(--_s)" stroke="var(--_b)"/><text class="pele-label" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-4.9">Path to the NoDeadlock</tspan><tspan x="0" y="16.1">bug</tspan></text></g></g></g></svg>
