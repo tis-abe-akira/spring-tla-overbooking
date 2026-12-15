@@ -1,0 +1,57 @@
+---
+title: "居眠り床屋 待合1脚 客2人"
+---
+stateDiagram-v2
+  state "Legend" as legend {
+    lg0: idle
+    lg1: sleeping
+    lg2: working
+    lg3: Breaks NoDeadlock or NoSleepingWithWaiting
+    lg4: Breaks NoDeadlock in some cases
+    lg5: Path to the NoDeadlock or NoSleepingWithWaiting bug
+  }
+  class lg0 blue
+  class lg1 purple
+  class lg2 teal
+  class lg3 breaks
+  class lg4 mayBreak
+  class lg5 bugPath
+  s0: 床屋は待合を確認中#12289;待合は空
+  s1: 床屋は寝ようとしている#12289;待合は空
+  s2: 床屋は待合を確認中#12289;待合に 1 人
+  s3: 床屋は寝ている#12289;待合は空
+  s4: 床屋は寝ようとしている#12289;待合に 1 人
+  s5: 散髪中#12289;待合は空
+  s6: 床屋は起こされた#12289;待合に 1 人
+  s7: 床屋は寝ている#12289;待合に 1 人
+  s8: 散髪中#12289;待合に 1 人
+  [*] --> s0
+  s0 --> s1: 待合が空だと確認する
+  s0 --> s2: 客が来て座る
+  s1 --> s3: 床屋が寝る
+  s1 --> s4: 客が来て座る
+  s2 --> s5: 床屋が先頭の客を呼ぶ
+  s3 --> s6: 客が来て座る
+  s4 --> s7: 床屋が寝る
+  s4 --> s4: 客が来るが満席で帰る
+  s5 --> s8: 客が来て座る
+  s5 --> s0: 散髪が終わる
+  s6 --> s5: 起こされて客を呼ぶ
+  s8 --> s2: 散髪が終わる
+  classDef breaks fill:#ffecee,stroke:#e72e3b,stroke-width:2.5px,color:#cd2834
+  classDef mayBreak fill:#fff3e6,stroke:#e8730c,stroke-width:2.5px,color:#b85a06
+  class s0 blue
+  class s0 bugPath
+  class s1 purple
+  class s1 bugPath
+  class s2 blue
+  class s3 purple
+  class s3 mayBreak
+  class s4 purple
+  class s4 bugPath
+  class s5 teal
+  class s6 purple
+  class s7 purple
+  class s7 breaks
+  class s7 bugPath
+  class s8 teal
